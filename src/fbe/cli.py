@@ -105,6 +105,7 @@ from fbe.calendar_guard import (
     DailyCalendar,
     blackout_windows,
     coverage_gap,
+    global_events,
     is_blacked_out,
     next_clear_time,
 )
@@ -140,7 +141,19 @@ from fbe.pipeline import (
     filtered_pairs,
     score_notes,
 )
-from fbe.risk import MissingRateError, pip_size, pip_value, risk_fraction_for
+from fbe.risk import (
+    CONVERSION_PIVOT,
+    LIMIT_CONCURRENT,
+    LIMIT_CORRELATED,
+    LimitReport,
+    MissingRateError,
+    check_limits,
+    pip_size,
+    pip_value,
+    position_size,
+    refusing,
+    risk_fraction_for,
+)
 from fbe.scoring import score_currencies
 from fbe.types import (
     BiasReport,
@@ -150,6 +163,7 @@ from fbe.types import (
     Direction,
     PairBias,
     PillarName,
+    PositionSize,
 )
 from fbe.universe import G10, MAJORS, split_pair
 
@@ -3796,7 +3810,7 @@ def size(
 
     **The calendar's three answers reach the ticket as three outcomes.** Blocked
     without ``--force`` exits 3, which `docs/interfaces.md` defines as a guard
-    rule refusing rather than an error. Clear sizes the trade and says nothing.
+    rule refusing rather than an error. Clear sizes the trade and says clear.
     Unknown coverage prints which of the three reasons applies, per
     `fbe.calendar_guard.CoverageGap`, and when the coverage ends, and **exits
     0**: the owner's ruling on #24 fails open for a statistical release, and
@@ -3868,14 +3882,51 @@ def size(
     statement into the journal. It is not built and is not this command's to
     build.
 
+    **Where each input comes from.** The engine's view is read from the cache
+    through `_engine_view`, the same run ``journal add`` attaches, so the ticket
+    sizes against the view the trader was looking at. The calendar is read from
+    the cache too. The spot rate is the one read that is not forced to the
+    cache: section 8 of ``docs/risk-and-execution.md`` asks for the current
+    rate, not this morning's, and the price cache keys each request by its date
+    window, so a cache-only read would miss on most days. ``--offline`` still
+    makes it cache only. Only the dollar rates the conversion route needs are
+    read, and an account in the pair's quote currency needs none. A route that
+    cannot be built raises `fbe.risk.MissingRateError` and exits 1 naming the
+    rates it looked for: no rate into ZAR exists in this engine, so a rand
+    account is refused here rather than sized at a guess.
+
+    **The side is read from the stop.** A stop below the entry is a long and
+    one above it a short. ``--direction``, when given, has to agree with that,
+    because a disagreement is the transposed entry and stop this command's
+    named options exist to catch, and sizing it would size a different trade.
+    A side the engine does not hold is sized and printed as against the engine.
+
+    **A pair the engine marks not tradeable is sized and warned about.** The
+    view can rest on too little data to act on, and a ticket that printed only
+    "engine agrees" would hide that at the moment it matters. The reasons
+    `fbe.bias.blocking` keeps are printed as ``engine:not_tradeable``. The
+    markers that block nothing are left to ``--format json``, because one of
+    them rides every pair.
+
+    **No conviction is no trade.** `risk_fraction_for` returns zero at
+    `fbe.types.Conviction.NONE` and `position_size` would clamp that up to the
+    band floor, turning "the engine has no view" into a small trade described
+    as a clamp. So that case exits 1 unless the trader names a conviction or a
+    ``--risk`` themselves.
+
+    A size `fbe.risk.refusing` withholds, below the broker's minimum or on a
+    zero stop, prints its ticket and exits 1: the smallest size the broker
+    accepts would break the risk cap, which `docs/interfaces.md` gives that
+    code.
+
     Args:
         ctx: Typer context carrying the effective config.
         pair: Pair in market convention.
         entry: Planned entry price.
         stop: Stop price.
         conviction: Optional conviction override.
-        direction: Optional direction override.
-        balance: Optional account balance override.
+        direction: Optional check on the side, which the stop decides.
+        balance: Optional account balance override, in the account currency.
         risk: Optional risk fraction override, clamped to the configured band.
         force: Proceed despite an active blackout window. It applies to a
             window the guard could see. Unknown coverage does not refuse, so
@@ -3883,10 +3934,540 @@ def size(
         output_format: table, json or csv.
 
     Raises:
-        NotImplementedError: Always, until `fbe.risk` lands.
+        typer.BadParameter: On a pair outside the universe, an entry or stop
+            that is not a finite positive price, a stop equal to the entry, a
+            ``--direction`` the stop contradicts, or a ``--balance`` or
+            ``--risk`` that is not a usable number.
+        typer.Exit: `EXIT_BLOCKED` inside a news window without ``--force``,
+            and on a breached limit ``--force`` does not cover.
+            `EXIT_UNUSABLE` when the engine has no view, no conviction, no
+            rate, when the configured balance or broker profile cannot be sized
+            against, or when the size is refused.
 
     """
-    raise NotImplementedError("fbe.cli.size is scaffolded; see docs/roadmap.md Phase 4")
+    config = _effective_config(ctx)
+    _require_valid_config(config)
+    normalised = pair.upper()
+    _checked_journal_pair(normalised)
+    side = _ticket_side(entry, stop, direction)
+    if balance is not None and (not math.isfinite(balance) or balance <= 0.0):
+        raise typer.BadParameter(
+            f"--balance {balance} is not an amount a fraction can be taken of.",
+            param_hint="--balance",
+        )
+    if risk is not None and not math.isfinite(risk):
+        raise typer.BadParameter(
+            f"--risk {risk} is not a fraction of the balance.", param_hint="--risk"
+        )
+    account = (
+        config.risk
+        if balance is None
+        else replace(config.risk, account_balance=balance)
+    )
+
+    now = _now()
+    calendar = _ticket_calendar(config, normalised, now)
+    if calendar.state == "blocked" and not force:
+        typer.echo(
+            f"Refusing to size: {calendar.reason} puts {normalised} in a news "
+            "window, and the plan says to stand aside around high-impact news."
+        )
+        typer.echo(
+            f"Re-run after {calendar.reopens:%H:%M} UTC, or pass --force if you "
+            "are deliberately trading the event."
+            if calendar.reopens is not None
+            else "When the window closes is not known from the cached calendar. "
+            "Pass --force if you are deliberately trading the event."
+        )
+        raise typer.Exit(EXIT_BLOCKED)
+
+    engine, _ = _engine_view(config, normalised, now.date())
+    held = engine.conviction if conviction is None else conviction
+    if risk is None and held is Conviction.NONE:
+        source = (
+            f"The engine has no conviction on {normalised}"
+            if conviction is None
+            else f"{normalised} was given --conviction none"
+        )
+        typer.echo(
+            f"{source}, which the ladder reads as no trade rather than as the "
+            "smallest one. Pass a higher --conviction, or --risk, to size it on "
+            "your own call.",
+            err=True,
+        )
+        raise typer.Exit(EXIT_UNUSABLE)
+    fraction = risk_fraction_for(held, config.risk) if risk is None else risk
+
+    rates = _ticket_rates(config, normalised)
+    try:
+        sized = position_size(
+            normalised, entry, stop, account, rates, config.broker, fraction
+        )
+        per_unit = pip_value(normalised, 1.0, account.account_currency, rates)
+    except (MissingRateError, ValueError) as error:
+        # The options were checked above, so a ValueError here is the config:
+        # `Config.validate` does not check the balance or the lot step.
+        typer.echo(f"Cannot size {normalised}: {error}", err=True)
+        raise typer.Exit(EXIT_UNUSABLE) from error
+
+    ticket = _Ticket(
+        side=side,
+        conviction=held,
+        overridden=conviction is not None,
+        engine=engine,
+        size=sized,
+        per_unit=per_unit,
+        rates=rates,
+        lot_step=config.broker.lot_step,
+        calendar=calendar,
+        limits=_ticket_limits(config, sized),
+        force=force,
+    )
+    if output_format is OutputFormat.JSON:
+        typer.echo(json.dumps(_ticket_payload(ticket), indent=2))
+    elif output_format is OutputFormat.CSV:
+        typer.echo(_ticket_csv(ticket), nl=False)
+    else:
+        typer.echo(_ticket_table(ticket))
+
+    refused = refusing(sized.warnings)
+    standing = tuple(
+        check
+        for check in ticket.limits.report.breached
+        if not (force and check.limit in FORCE_COVERS)
+    )
+    if refused:
+        typer.echo(
+            "No trade: the size was refused. Skip it rather than take the "
+            "broker's minimum, which would risk more than the band allows.",
+            err=True,
+        )
+        raise typer.Exit(EXIT_UNUSABLE)
+    if standing:
+        names = ", ".join(check.limit for check in standing)
+        typer.echo(
+            f"Refusing: {names} breached. --force covers "
+            f"{' and '.join(sorted(FORCE_COVERS))} only.",
+            err=True,
+        )
+        raise typer.Exit(EXIT_BLOCKED)
+
+
+FORCE_COVERS: frozenset[str] = frozenset({LIMIT_CONCURRENT, LIMIT_CORRELATED})
+"""The limits ``fbe size --force`` overrides on a breach. Ruled on issue #46.
+
+The concurrent and correlated limits are about how many tickets one person can
+manage at once, which the trader can judge on the day. The daily-loss and
+drawdown limits are the only rule protecting the account from a bad day, and
+the moment they bind is the moment the trader's judgement is least to be
+trusted, so no flag covers them.
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class _TicketCalendar:
+    """The calendar's answer for the moment of the ticket.
+
+    Attributes:
+        state: ``"clear"``, ``"blocked"`` or ``"unknown"``, the three answers of
+            `fbe.calendar_guard.is_blacked_out` as words.
+        reason: The release that blocks, or the `CoverageGap` category and the
+            time coverage ends for an unknown answer. ``None`` when clear.
+        reopens: When a blocking window closes, in UTC, or ``None`` when clear,
+            unknown, or not knowable from the cached week.
+        global_events: Events with no single currency, a G20 summit for one,
+            whose window holds the ticket. Named and never blocking, as ruled
+            on #227: standing aside for one is the owner's judgement.
+
+    """
+
+    state: str
+    reason: str | None
+    reopens: datetime | None
+    global_events: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _TicketLimits:
+    """What the limits block says, and what it read.
+
+    Attributes:
+        basis: The lines describing the journal: its path, and either its write
+            time and open count, or that it is absent, or that it could not be
+            read.
+        report: Every limit's outcome from `fbe.risk.check_limits`.
+
+    """
+
+    basis: tuple[str, ...]
+    report: LimitReport
+
+
+@dataclass(frozen=True, slots=True)
+class _Ticket:
+    """Everything one ``fbe size`` run prints, in every format.
+
+    Attributes:
+        side: The side the stop implies.
+        conviction: The conviction sized on, the engine's or the override.
+        overridden: Whether ``conviction`` came from ``--conviction``.
+        engine: The engine's filtered row for the pair.
+        size: The sized position. Money fields in the account currency.
+        per_unit: One pip on one unit of the base, in the account currency.
+        rates: The spot rates the conversion read, keyed by market-convention
+            pair. Empty when the pair is quoted in the account currency.
+        lot_step: The broker's lot step the size was rounded down to.
+        calendar: The calendar's answer at the moment of the ticket.
+        limits: The limits block.
+        force: Whether ``--force`` was passed.
+
+    """
+
+    side: Direction
+    conviction: Conviction
+    overridden: bool
+    engine: PairBias
+    size: PositionSize
+    per_unit: float
+    rates: Mapping[str, float]
+    lot_step: float
+    calendar: _TicketCalendar
+    limits: _TicketLimits
+    force: bool
+
+
+def _ticket_side(entry: float, stop: float, direction: Direction | None) -> Direction:
+    """Read the side from where the stop sits, and check ``--direction`` against it.
+
+    Args:
+        entry: Planned entry price.
+        stop: Stop price.
+        direction: The ``--direction`` given, or ``None``.
+
+    Returns:
+        `Direction.LONG` for a stop below the entry, `Direction.SHORT` above.
+
+    Raises:
+        typer.BadParameter: On a price that is not finite and positive, a stop
+            equal to the entry, or a ``--direction`` the stop contradicts.
+
+    """
+    for name, value in (("--entry", entry), ("--stop", stop)):
+        if not math.isfinite(value) or value <= 0.0:
+            raise typer.BadParameter(
+                f"{name} {value} is not a finite positive price.", param_hint=name
+            )
+    if stop == entry:
+        raise typer.BadParameter(
+            f"--stop {stop} equals the entry, so there is no distance to size from.",
+            param_hint="--stop",
+        )
+    side = Direction.LONG if stop < entry else Direction.SHORT
+    if direction is not None and direction is not side:
+        where = "below" if side is Direction.LONG else "above"
+        raise typer.BadParameter(
+            f"--direction {direction.value} contradicts the stop: a stop {where} "
+            f"the entry is a {side.value}. If the entry and stop are swapped, "
+            "swap them back; sizing it as given would size a different trade.",
+            param_hint="--direction",
+        )
+    return side
+
+
+def _ticket_calendar(config: Config, pair: str, now: datetime) -> _TicketCalendar:
+    """Check the moment of the ticket against the cached news windows.
+
+    Read from the cache, like the engine's view. A read that fails is carried
+    into `CalendarCoverage` as a failed fetch, so `is_blacked_out` reports it as
+    unknown under its own category rather than as a quiet week.
+
+    Args:
+        config: The effective config.
+        pair: Six-character pair, upper case.
+        now: The moment being sized, aware UTC.
+
+    Returns:
+        The three-way answer, with the reason and the reopening time.
+
+    """
+    base, quote = split_pair(pair)
+    source = CalendarSource(replace(config.data, offline=True))
+    try:
+        events = tuple(
+            source.events(
+                [base, quote],
+                now - WINDOW_LOOKAROUND,
+                now + WINDOW_LOOKAROUND,
+                min_impact=Impact.LOW.value,
+            )
+        )
+    except SourceError as error:
+        coverage = CalendarCoverage(
+            events=(),
+            covers_through=source.horizon(),
+            fetch_ok=False,
+            fetch_error=str(error),
+        )
+    else:
+        coverage = CalendarCoverage(events=events, covers_through=source.horizon())
+    blocked, reason = is_blacked_out(pair, now, coverage, config.data)
+    named = global_events(now, coverage, config.data)
+    if blocked is None:
+        return _TicketCalendar("unknown", reason, None, named)
+    if not blocked:
+        return _TicketCalendar("clear", None, None, named)
+    reopens = next_clear_time(pair, coverage, config.data, after=now)
+    return _TicketCalendar("blocked", reason, reopens, named)
+
+
+def _ticket_rates(config: Config, pair: str) -> dict[str, float]:
+    """Read the dollar spot rates the conversion into the account currency needs.
+
+    The route `fbe.risk.convert_rate` builds is at most two hops through
+    `fbe.risk.CONVERSION_PIVOT`, so the rates it can use are the dollar pairs
+    holding the quote currency or the account currency. Only those are read. A
+    currency with no dollar pair, ZAR among them, reads nothing, and the
+    conversion then raises `MissingRateError` by name.
+
+    Args:
+        config: The effective config. Its ``offline`` decides whether the read
+            may reach the network.
+        pair: Six-character pair, upper case.
+
+    Returns:
+        Rates keyed by market-convention pair, quote currency per unit of base.
+        Empty when the pair is quoted in the account currency. A session with
+        no fixing is left out rather than filled from an older one.
+
+    Raises:
+        typer.Exit: `EXIT_UNUSABLE` when a rate cannot be read, naming it.
+
+    """
+    _, quote = split_pair(pair)
+    account = config.risk.account_currency.upper()
+    if quote == account:
+        return {}
+    legs = {quote, account} - {CONVERSION_PIVOT}
+    rates: dict[str, float] = {}
+    source = PricesSource(config.data)
+    try:
+        for major in MAJORS:
+            if not legs & {major[:3], major[3:]}:
+                continue
+            try:
+                rate = source.spot(major)
+            except SourceError as error:
+                typer.echo(
+                    f"Could not read the {major} rate the size needs: {error}",
+                    err=True,
+                )
+                raise typer.Exit(EXIT_UNUSABLE) from error
+            if rate is not None:
+                rates[major] = rate
+    finally:
+        source.close()
+    return rates
+
+
+def _ticket_limits(config: Config, proposed: PositionSize) -> _TicketLimits:
+    """Read the journal for the limits block, and run every limit.
+
+    The open book, the day's realised profit and loss and the equity peak are
+    all passed as not tracked, for the reason the `size` docstring gives: the
+    journal is complete to the last statement and blind to the book this trade
+    joins. What the file holds is printed, never counted against a limit.
+
+    Args:
+        config: The effective config, for the journal path and the ceilings.
+        proposed: The sized position.
+
+    Returns:
+        The basis lines and the report. An absent journal is zero records with
+        the path named; one that cannot be read is not known.
+
+    """
+    path = _journal_path(config)
+    try:
+        records = journal_module.load(path=path)
+    except (OSError, ValueError) as error:
+        basis: tuple[str, ...] = (
+            f"journal {path} could not be read ({error}), so even the count "
+            "for the days it covers is not known",
+        )
+    else:
+        if not path.exists():
+            basis = (
+                f"journal {path} does not exist: 0 open records, a fresh "
+                "install with no trades",
+            )
+        else:
+            written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+            count = sum(1 for record in records if record.closed_at is None)
+            noun = "record" if count == 1 else "records"
+            basis = (
+                f"journal {path}, written {written:%Y-%m-%d %H:%M} UTC",
+                f"{count} open {noun} in the file, which is a count for the days "
+                "the statement covers and not a count of what is open now",
+            )
+    return _TicketLimits(basis, check_limits(None, proposed, config.risk))
+
+
+def _ticket_agreement(ticket: _Ticket) -> str:
+    """Say how the side sized relates to the engine's, in a few words."""
+    engine = ticket.engine.direction
+    if engine is ticket.side:
+        return "engine agrees"
+    if engine is Direction.NEUTRAL:
+        return "engine has no side"
+    return f"against the engine, which is {engine.value}"
+
+
+def _ticket_calendar_line(ticket: _Ticket) -> str:
+    """Render the calendar's answer as one line of the ticket."""
+    calendar = ticket.calendar
+    if calendar.state == "clear":
+        return "clear: no high-impact window on either leg"
+    if calendar.state == "blocked":
+        reopens = (
+            f" It reopens at {calendar.reopens:%H:%M} UTC."
+            if calendar.reopens is not None
+            else ""
+        )
+        return f"inside a news window, sized under --force: {calendar.reason}.{reopens}"
+    return (
+        f"unknown, {calendar.reason}. Not checked, not clear: check both legs "
+        "by hand before trading."
+    )
+
+
+def _ticket_warnings(ticket: _Ticket) -> tuple[str, ...]:
+    """Every warning on the ticket: the engine's, the calendar's, then the size's.
+
+    The first two are not on `fbe.types.PositionSize.warnings` because
+    `fbe.risk` sees neither the engine's row nor the calendar.
+    """
+    reasons = blocking(ticket.engine.blockers)
+    engine = (f"engine:not_tradeable: {', '.join(reasons)}",) if reasons else ()
+    return (
+        *engine,
+        *(f"event:global: {name}" for name in ticket.calendar.global_events),
+        *ticket.size.warnings,
+    )
+
+
+def _ticket_table(ticket: _Ticket) -> str:
+    """Render the ticket for the terminal, leading with what is really at risk."""
+    sized = ticket.size
+    money = sized.account_currency
+    label = 17
+    header = f"{sized.pair} {ticket.side.value}, {ticket.conviction.value} conviction"
+    if ticket.overridden:
+        header += f" (set by hand, engine says {ticket.engine.conviction.value})"
+    rates = (
+        ", ".join(f"{name} {rate:g}" for name, rate in ticket.rates.items())
+        if ticket.rates
+        else f"quoted in {money}, no conversion"
+    )
+    lines = [
+        f"{header}, {_ticket_agreement(ticket)}",
+        "",
+        f"{'Balance':<{label}}{money} {sized.account_balance:,.2f}",
+        f"{'Intended risk':<{label}}{sized.risk_fraction:.2%}  =  "
+        f"{money} {sized.risk_amount:,.2f}",
+        f"{'Stop distance':<{label}}{sized.stop_distance_pips:.1f} pips",
+        f"{'Pip value':<{label}}{money} {ticket.per_unit:.6g} per unit  ({rates})",
+        f"{'Lots':<{label}}{sized.lots:g}  ({sized.units:,.0f} units, rounded "
+        f"down to the {ticket.lot_step:g} step)",
+        f"{'At risk':<{label}}{money} {sized.realised_risk_amount:,.2f}  =  "
+        f"{sized.realised_risk_fraction:.2%} of balance",
+        f"{'Notional':<{label}}{money} {sized.notional:,.0f}",
+        f"{'Calendar':<{label}}{_ticket_calendar_line(ticket)}",
+        "",
+        f"{'Limits':<{label}}{ticket.limits.basis[0]}",
+        *(f"{'':<{label}}{line}" for line in ticket.limits.basis[1:]),
+        *(
+            f"  {check.limit:<26}{check.status.value:<15}{check.detail}"
+            for check in ticket.limits.report.checks
+        ),
+    ]
+    warnings = _ticket_warnings(ticket)
+    if warnings:
+        lines += ["", "Warnings", *(f"  {warning}" for warning in warnings)]
+    return "\n".join(lines)
+
+
+def _ticket_payload(ticket: _Ticket) -> dict[str, object]:
+    """Return the ticket as plain data, the same figures the table prints."""
+    calendar = ticket.calendar
+    return {
+        "pair": ticket.size.pair,
+        "direction": ticket.side.value,
+        "conviction": ticket.conviction.value,
+        "conviction_overridden": ticket.overridden,
+        "engine": {
+            "direction": ticket.engine.direction.value,
+            "conviction": ticket.engine.conviction.value,
+            "spread": ticket.engine.spread,
+            "tradeable": ticket.engine.tradeable,
+            "blockers": list(ticket.engine.blockers),
+        },
+        "agrees_with_engine": ticket.engine.direction is ticket.side,
+        "size": {
+            **asdict(ticket.size),
+            "realised_risk_fraction": ticket.size.realised_risk_fraction,
+        },
+        "pip_value_per_unit": ticket.per_unit,
+        "rates": dict(ticket.rates),
+        "calendar": {
+            "state": calendar.state,
+            "reason": calendar.reason,
+            "reopens": None
+            if calendar.reopens is None
+            else calendar.reopens.isoformat(),
+            "forced": ticket.force and calendar.state == "blocked",
+            "global_events": list(calendar.global_events),
+        },
+        "limits": {
+            "basis": list(ticket.limits.basis),
+            "checks": [
+                {
+                    "limit": check.limit,
+                    "status": check.status.value,
+                    "detail": check.detail,
+                }
+                for check in ticket.limits.report.checks
+            ],
+        },
+    }
+
+
+def _ticket_csv(ticket: _Ticket) -> str:
+    """Return the ticket as one CSV header and one row, for a spreadsheet."""
+    sized = ticket.size
+    report = ticket.limits.report
+    row = {
+        "pair": sized.pair,
+        "direction": ticket.side.value,
+        "conviction": ticket.conviction.value,
+        "account_currency": sized.account_currency,
+        "risk_fraction": sized.risk_fraction,
+        "risk_amount": round(sized.risk_amount, 2),
+        "realised_risk_amount": round(sized.realised_risk_amount, 2),
+        "stop_distance_pips": round(sized.stop_distance_pips, 1),
+        "units": sized.units,
+        "lots": sized.lots,
+        "notional": round(sized.notional, 2),
+        "calendar": ticket.calendar.state,
+        "calendar_reason": ticket.calendar.reason or "",
+        "limits_breached": " ".join(check.limit for check in report.breached),
+        "limits_not_performed": " ".join(check.limit for check in report.not_performed),
+        "warnings": " | ".join(_ticket_warnings(ticket)),
+    }
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=list(row), lineterminator="\n")
+    writer.writeheader()
+    writer.writerow(row)
+    return buffer.getvalue()
 
 
 @app.command(
