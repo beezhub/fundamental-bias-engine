@@ -37,7 +37,7 @@ score.
 | OECD SDMX | INFLATION for six currencies, plus rates and equity indices | no | free | monthly, ~1 month behind |
 | Eurostat | EMPLOYMENT for the euro area | no | free | quarterly |
 | Central banks and debt offices | the 2-year yields at the heart of MONETARY | no | free | daily |
-| CFTC COT | POSITIONING | no | free | weekly, Friday 15:30 ET, 3-day lag |
+| CFTC COT | POSITIONING | no | free | twice weekly, Wednesday and Friday 15:30 ET, 2-day lag |
 | Stooq | RISK price proxies, daily | no | free | daily |
 | Forex Factory | news blackout, no pillar | no | free | weekly, current week only |
 | Manual | everything the others cannot supply | no | your time | when you type it |
@@ -577,7 +577,7 @@ told to key off labels rather than positions.
 
 ## CFTC Commitments of Traders
 
-Weekly futures positioning, and the only free read retail has on how crowded a
+Futures positioning, twice a week, and the only free read retail has on how crowded a
 trade already is.
 
 **Base URL** `https://publicreporting.cftc.gov/resource/`
@@ -630,15 +630,30 @@ Column names in TFF, verified against a live row: `report_date_as_yyyy_mm_dd`,
 
 ### Release timing: stale by design
 
-The CFTC's own wording: released "each Friday at 3:30 pm Eastern Time (US),
+**The schedule changed on 2026-12-14.** Monday's positions are now published on
+Wednesday and Wednesday's on Friday, both at 3:30 pm Eastern ([CFTC release
+9336-26](https://www.cftc.gov/PressRoom/PressReleases/9336-26), #367). The source
+stamps a snapshot from that date on with the first Wednesday or Friday at least
+two days later. It accepts any weekday, because the CFTC has not said which day
+it snaps when a Monday or a Wednesday is a holiday, and refuses a weekend.
+
+Two costs are accepted. The CFTC delays some releases for a federal holiday, and
+its [schedule](https://www.cftc.gov/MarketReports/CommitmentsofTraders/ReleaseSchedule/index.htm)
+marks them, but the source does not read that page. Such a report can carry a
+stamp a few days before anyone could read it. And each week now counts twice in
+the pillar's five-year mean and standard deviation where an older one counts
+once.
+
+The rest of this section is the weekly schedule, which still governs every
+earlier snapshot. The CFTC's own wording then: released "each Friday at 3:30 pm Eastern Time (US),
 using the data from the immediately preceding Tuesday of that week". Positions
 are snapped at Tuesday's close and take three days to process.
 
 When the Tuesday is a US federal holiday the snapshot moves to the Monday. The
 TFF dataset carries twelve Monday report dates since 2007, each the day before
 Christmas Day, New Year's Day, Independence Day or Veterans Day fell on a
-Tuesday, and no weekday other than Monday and Tuesday ever appears (queried
-live 2026-09-24, #274). The source accepts both and stamps the release as the
+Tuesday, and no weekday other than Monday and Tuesday appears inside the lookback
+(queried live 2026-09-24, #274). For these dates the source accepts both and stamps the release as the
 Friday of the report week; any other weekday is refused as a misread column.
 The CFTC adds that federal holidays "may delay release by one or two days",
 which the dataset does not record, so a holiday week's reading can carry a
@@ -646,10 +661,11 @@ Friday stamp a day or two before anyone could read it. That is the cost ADR
 0011 already names for a suspended publication, and it is accepted here for
 the same reason: closing it needs a release calendar this dataset lacks.
 
-So on any Wednesday the freshest number is eight days old, and by the next
-Friday morning it is ten. Nothing fixes that. What matters is that the engine
+So on any Wednesday the freshest number was eight days old, and by the next
+Friday morning ten. It is now between two and seven, longer around a holiday. What
+matters is that the engine
 never treats a COT reading as current: the `Observation` period is the snapshot
-day, `released_at` is the Friday, and the staleness penalty sees the real age.
+day, `released_at` is the release day, and the staleness penalty sees the real age.
 
 ### Deriving a dollar position
 
@@ -1057,7 +1073,7 @@ carry a dead series fails on the next verification rather than passing quietly.
 | `trade_balance` | 8/8 | 8/8 | good |
 | `current_account_gdp` | 0/8 | 0/8 | all eight frozen at 2024Q4 on this date; 8/8 from the OECD since #353 (2026-10-07) |
 | `gdp_nominal_usd` | 8/8 | 8/8 | annual; one year behind on every leg by design |
-| `cot_net_pct_oi` | 8/8 | 8/8 | good, 8-10 days stale by design |
+| `cot_net_pct_oi` | 8/8 | 8/8 | good, 2-7 days stale by design |
 | `equity_index` | 8/8 | 8/8 | USD and JPY daily, rest monthly; **consumed by no pillar**, see below |
 | `world_equity_index` | global | global | good; the equity half of the risk regime |
 | `vol_index` | global | global | good |
@@ -1646,7 +1662,7 @@ What is worth refetching, and how often.
 | Unemployment, retail sales, IP, trade balance | FRED | monthly | weekly |
 | Euro-area employment | Eurostat | quarterly | weekly |
 | GDP | FRED | quarterly | weekly |
-| COT positioning | CFTC | weekly, Friday 15:30 ET | Saturday, or Monday morning |
+| COT positioning | CFTC | Wednesday and Friday 15:30 ET | Thursday and Saturday, or Monday morning |
 | Economic calendar | Forex Factory | weekly, current week only | Monday, then cached all week |
 | PMIs, manual entries (optional, read by no pillar) | you | monthly | first business day of the month |
 
@@ -1721,16 +1737,16 @@ difference is in the reason string, not in whether the pair is marked
 tradeable.
 
 **COT data is over a week old**
-Expected and structural. Positions are snapped Tuesday, or Monday when the
-Tuesday is a US holiday, and published Friday 15:30 ET. If it is more than two
-weeks old, check `CotSource.latest_report_date`; publication has been
+Unusual since 2026-12-14, when the CFTC began publishing on Wednesdays and
+Fridays. A federal holiday can delay a release by a few days. If it is more than
+two weeks old, check `CotSource.latest_report_date`; publication has been
 interrupted before.
 
 **cftc failed with a report date "rather than a Tuesday"**
-The source refuses a report date on any weekday but Monday or Tuesday, because
-the CFTC has never snapped on another day and a new weekday means the date
-column has been renamed or misread. A Monday is accepted and is a holiday
-week, not a fault. Check the dataset's `report_date_as_yyyy_mm_dd` column by
+For a snapshot before 2026-12-14 the source refuses any weekday but Monday or
+Tuesday, because the weekly schedule never used another and a new one means the
+date column has been renamed or misread. A Monday is accepted and is a holiday
+week, not a fault. From that date on only a weekend is refused. Check the dataset's `report_date_as_yyyy_mm_dd` column by
 hand before changing the accepted weekdays.
 
 **A currency scores with low coverage**

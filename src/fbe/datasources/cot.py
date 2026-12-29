@@ -43,22 +43,28 @@ onto a higher shared budget. One weekly refresh does not need one.
 
 Release timing: stale by design
 -------------------------------
-The CFTC's own wording: the reports are released "each Friday at 3:30 pm
+**Twice a week since 2026-12-14.** Monday's positions are published on Wednesday
+and Wednesday's on Friday, both at 3:30 pm Eastern (CFTC release 9336-26, #367).
+The rest of this section describes the weekly schedule every earlier snapshot was
+published on, and `CotSource._released_at` keeps the two apart by date.
+
+The CFTC's own wording then: the reports are released "each Friday at 3:30 pm
 Eastern Time (US), using the data from the immediately preceding Tuesday of
 that week". Positions are snapped at Tuesday's close and take three days to
 process. When the Tuesday is a US federal holiday the snapshot moves to the
 Monday: the dataset holds twelve such weeks since 2007, each the day before
 Christmas Day, New Year's Day, Independence Day or Veterans Day fell on a
-Tuesday, and no other weekday ever appears. The release stays on the Friday of
-that week, and the CFTC's release schedule adds that federal holidays "may delay
-release by one or two days", which this source cannot see (see `_released_at`).
+Tuesday, and no other weekday appears on that schedule inside any lookback this engine
+reads. The release stays on the Friday of that week, and the CFTC's release schedule
+adds that federal holidays "may delay release by one or two days", which this source
+cannot see (see `_released_at`).
 
-So on any given Wednesday the freshest available number is eight days old, and
-by the following Friday morning it is ten. Nothing can be done about that. What
-matters is that the engine never treats a COT reading as current: the period on
-the `Observation` is the snapshot day, not the Friday, and ``released_at`` is
-the Friday. Scoring positioning as though it were a live number is the standard
-way to misuse this dataset.
+So on that schedule the freshest number on a given Wednesday was eight days old, and by
+the following Friday morning ten. On the new one it is between two and seven days old,
+longer around a holiday. What matters is that the engine never treats a COT reading as
+current: the period on the `Observation` is the snapshot day and ``released_at`` is the
+day it was published. Scoring positioning as though it were a live number is the
+standard way to misuse this dataset.
 
 Deriving a dollar position
 --------------------------
@@ -157,26 +163,41 @@ on the derived dollar position, never the primary read: see the module
 docstring."""
 
 SNAPSHOT_WEEKDAYS = (0, 1)
-"""``date.weekday()`` values a report date may carry: Monday and Tuesday.
+"""``date.weekday()`` values a report date before `SEMIWEEKLY_FROM` may carry.
 
-Tuesday is the rule. Monday is the CFTC's own exception for a week whose
-Tuesday is a US federal holiday, and it is the only exception: queried live on
-2026-09-24, the TFF futures-only dataset carries twelve Monday report dates
-since 2007 and no other weekday but Tuesday (#274). Checked rather than
-assumed, because `CotSource._released_at` stamps the release from the report
-date, and the stamp is what the visibility rule reads. A report date on any
-other weekday means a renamed or misread column rather than a week the CFTC
-snapped on a different day, so it stops the run. Before #274 this was Tuesday
-alone, and the first holiday week inside the lookback failed every refresh."""
+Monday and Tuesday. Tuesday is the rule. Monday is the CFTC's own exception for a week
+whose Tuesday is a US federal holiday, and it is the only exception: queried live on
+2026-09-24, the TFF futures-only dataset carries twelve Monday report dates since 2007
+and no other weekday but Tuesday (#274). Checked rather than assumed, because
+`CotSource._released_at` stamps the release from the report date, and the stamp is what
+the visibility rule reads. A report date on any other weekday means a renamed or misread
+column rather than a week the CFTC snapped on a different day, so it stops the run.
+Before #274 this was Tuesday alone, and the first holiday week inside the lookback
+failed every refresh."""
+
+SEMIWEEKLY_FROM = date(2026, 12, 14)
+"""The first snapshot on the twice-weekly schedule, a Monday.
+
+CFTC release 9336-26: the report published on 2026-12-16 carries this date, and
+from there Monday's positions are published on Wednesday and Wednesday's on
+Friday (#367). Snapshots before it keep the weekly rule, because a history
+re-stamped to the new one would be visible to a past run days before it existed.
+"""
+
+SEMIWEEKLY_RELEASE_WEEKDAYS = (2, 4)
+"""``date.weekday()`` for Wednesday and Friday, the two release days."""
+
+SEMIWEEKLY_LAG = timedelta(days=2)
+"""The least time between a snapshot and its release on the new schedule."""
 
 RELEASE_DAY = "friday"
 RELEASE_TIME_ET = "15:30"
 """Positions are as of the snapshot day's close. The lag is structural."""
 
 RELEASE_WEEKDAY = 4
-"""``date.weekday()`` for Friday, the day the CFTC publishes.
+"""``date.weekday()`` for Friday, the release day before `SEMIWEEKLY_FROM`.
 
-Not a guess and not configurable: the CFTC publishes every Friday using the data
+Not a guess and not configurable: the CFTC published every Friday using the data
 from the immediately preceding Tuesday, or Monday in a holiday week, so the
 release is the Friday of the report week by the release schedule itself.
 Expressed as a weekday rather than as a lag because the lag is three days from
@@ -384,13 +405,13 @@ class CotSource(BaseDataSource):
             end: Latest report date wanted.
 
         Returns:
-            One observation per currency per weekly report date, carrying
+            One observation per currency per report date, carrying
             ``(lev_money_long - lev_money_short) / open_interest_all`` as a
             percent of open interest, positive for a net long in that currency.
             See `PERCENT_SCALE` for why a percent rather than the ratio section
             3.6 of ``docs/scoring-spec.md`` writes.
-            ``period`` is the Tuesday the positions were snapped and
-            ``released_at`` the Friday they were published.
+            ``period`` is the day the positions were snapped and
+            ``released_at`` the day they were published.
 
             Empty when ``cot_net_pct_oi`` is not among ``indicators``, and
             empty for a currency the CFTC published no week for. An empty
@@ -700,10 +721,10 @@ class CotSource(BaseDataSource):
         ]
 
     def latest_report_date(self) -> date | None:
-        """Return the most recent Tuesday for which positions are published.
+        """Return the most recent snapshot day for which positions are published.
 
         Used to age the positioning pillar honestly rather than assuming the
-        weekly cadence held. Publication has been interrupted before.
+        cadence held. Publication has been interrupted before.
 
         Returns:
             The latest report date, or ``None`` when the dataset is empty.
@@ -790,24 +811,35 @@ class CotSource(BaseDataSource):
         return sorted(built)
 
     def _released_at(self, report_date: date) -> datetime:
-        """Return when the CFTC published the week snapped on ``report_date``.
+        """Return when the CFTC published the positions snapped on ``report_date``.
 
         Args:
-            report_date: The day the positions were snapped: a Tuesday, or the
-                Monday of a week whose Tuesday is a US federal holiday.
+            report_date: The day the positions were snapped. Before
+                `SEMIWEEKLY_FROM`, a Tuesday, or the Monday of a week whose
+                Tuesday is a US federal holiday. From it on, a Monday or a
+                Wednesday, or another weekday if a holiday moves one.
 
         Returns:
-            The Friday of that week at 15:30 Eastern, as an aware datetime.
+            15:30 Eastern on the release day, as an aware datetime. Before
+            `SEMIWEEKLY_FROM` that is the Friday of the week. From it on, it is
+            the first Wednesday or Friday at least `SEMIWEEKLY_LAG` after the
+            snapshot, so a Monday gives the Wednesday and a Wednesday the Friday.
             Eastern rather than a fixed offset because the release time is
             quoted in local time and observes daylight saving, so 15:30 is
             19:30 UTC in summer and 20:30 UTC in winter.
 
         Raises:
-            SourceError: ``report_date`` is neither a Monday nor a Tuesday.
-                The Friday below is computed from the weekday, so a Saturday
-                report date would produce a release stamp six days earlier
-                than its period with nothing objecting, and a Wednesday one is
-                a day the CFTC has never snapped on. See `SNAPSHOT_WEEKDAYS`.
+            SourceError: ``report_date`` is a weekend, or is before `SEMIWEEKLY_FROM`
+                and neither a Monday nor a Tuesday. The Friday of the weekly rule is
+                computed from the weekday, so a Sunday report date would produce a stamp
+                earlier than its period with nothing objecting. See `SNAPSHOT_WEEKDAYS`.
+
+        **Any weekday is accepted on the new schedule, and that is deliberate.**
+        The CFTC has not said which day it snaps when a Monday or a Wednesday is
+        a holiday. Refusing the unexpected day would drop POSITIONING for every
+        currency until someone edited this file, twice now the way this source
+        has failed. Waiting for the next scheduled release at least two days on
+        can stamp such a week late and cannot stamp it before the schedule.
 
         **This is derived from ``period``, which `BaseDataSource._observation`
         says a release stamp never is.** That rule is there because a period and
@@ -834,18 +866,30 @@ class CotSource(BaseDataSource):
         visibility rule currently uses it.
 
         """
+        hour, minute = (int(part) for part in RELEASE_TIME_ET.split(":"))
+        if report_date >= SEMIWEEKLY_FROM:
+            if report_date.weekday() > RELEASE_WEEKDAY:
+                raise SourceError(
+                    f"{self.name} got report date {report_date}, a "
+                    f"{report_date.strftime('%A')}. No position is snapped on a "
+                    "weekend, so this is a renamed or misread column."
+                )
+            published = report_date + SEMIWEEKLY_LAG
+            while published.weekday() not in SEMIWEEKLY_RELEASE_WEEKDAYS:
+                published += timedelta(days=1)
+            return datetime.combine(published, time(hour, minute), tzinfo=RELEASE_ZONE)
         if report_date.weekday() not in SNAPSHOT_WEEKDAYS:
             raise SourceError(
                 f"{self.name} got report date {report_date}, a "
                 f"{report_date.strftime('%A')} rather than a Tuesday or the "
                 "Monday of a US holiday week. Those are the only days the CFTC "
-                "snaps positions on, so this is a renamed or misread column "
-                "rather than a week the CFTC snapped on another day."
+                f"snapped positions on before {SEMIWEEKLY_FROM}, so this is a "
+                "renamed or misread column rather than a week the CFTC "
+                "snapped on another day."
             )
         published = report_date + timedelta(
             days=RELEASE_WEEKDAY - report_date.weekday()
         )
-        hour, minute = (int(part) for part in RELEASE_TIME_ET.split(":"))
         return datetime.combine(published, time(hour, minute), tzinfo=RELEASE_ZONE)
 
 
@@ -867,14 +911,14 @@ def _socrata_stamp(when: date) -> str:
 
 
 def _parse_report_date(raw: str, source: str) -> date:
-    """Read the Tuesday out of a Socrata timestamp.
+    """Read the snapshot day out of a Socrata timestamp.
 
     Args:
         raw: The value of ``report_date_as_yyyy_mm_dd``.
         source: This source's name, for the error message.
 
     Returns:
-        The date part, which is the Tuesday the positions were snapped. The
+        The date part, which is the day the positions were snapped. The
         time part is always midnight and carries no information.
 
     Raises:
