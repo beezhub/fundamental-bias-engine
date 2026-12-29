@@ -415,8 +415,8 @@ def test_the_lookback_window_is_the_configured_one() -> None:
     # fall inside the five years before the run date and 156 inside three.
     five_note = five.compute(observations, ["USD"], ASOF)["USD"].notes
     three_note = three.compute(observations, ["USD"], ASOF)["USD"].notes
-    assert "over 261 weekly reports" in five_note
-    assert "over 156 weekly reports" in three_note
+    assert "over 261 reports" in five_note
+    assert "over 156 reports" in three_note
 
 
 def test_the_lookback_is_anchored_on_the_run_date_and_not_on_the_last_print(
@@ -455,7 +455,7 @@ def test_the_lookback_is_anchored_on_the_run_date_and_not_on_the_last_print(
     # The window the note reports is anchored the same way: 157 of the 200
     # prints fall inside the five years before the run date, where all 200 fall
     # inside the five years before the newest print.
-    assert "over 157 weekly reports" in scored.notes
+    assert "over 157 reports" in scored.notes
 
 
 def test_a_history_one_print_under_the_floor_scores_none_rather_than_zero(
@@ -534,7 +534,7 @@ def test_a_history_exactly_at_the_floor_scores(pillar: PositioningPillar) -> Non
     assert scored.z is not None, "the floor is inclusive, not exclusive"
     assert scored.weight == pytest.approx(0.10)
     assert scored.freshness_factor == pytest.approx(1.0)
-    assert f"{WEEKLY_FLOOR} weekly reports" in scored.notes
+    assert f"{WEEKLY_FLOOR} reports" in scored.notes
     assert "5-year" not in scored.notes
 
 
@@ -550,7 +550,7 @@ def test_the_note_counts_the_window_rather_than_claiming_the_configured_years(
     """
     scored = pillar.compute(universe(), list(G10), ASOF)["USD"]
 
-    assert f"over {WEEKS} weekly reports" in scored.notes
+    assert f"over {WEEKS} reports" in scored.notes
     assert str(ScoringConfig().lookback_years) + "-year" not in scored.notes
 
 

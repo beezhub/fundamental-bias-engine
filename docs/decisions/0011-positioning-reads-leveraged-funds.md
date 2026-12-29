@@ -200,6 +200,18 @@ bounded on both sides. A holiday may also delay the release by a day or two,
 which is the same cost as the suspended-publication case and is accepted for
 the same reason.
 
+Amended 2026-12-29 by #367. The CFTC moved to two reports a week. From the
+2026-12-14 snapshot, Monday's positions are published on Wednesday and
+Wednesday's on Friday, and the stamp is the first Wednesday or Friday at least
+two days after the snapshot. Earlier snapshots keep the Friday. Any weekday is
+accepted on the new schedule, because the CFTC has not said which day a holiday
+moves a snapshot to, and the rule cannot stamp one before the schedule allows.
+
+Both reports are kept rather than thinned to one a week. The cost is that a
+recent week counts twice in the pillar's mean and standard deviation and an older
+one once. Thinning would discard the fresher reading, or, done in the source,
+hide the Monday report from a run dated before the Wednesday one was public.
+
 ## What would reopen this
 
 The correlation between the two candidate `p` series over the full lookback, and
