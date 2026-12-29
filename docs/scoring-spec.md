@@ -692,7 +692,7 @@ An uncapped contrarian branch reaches 1.5 at `|p| = 3.0`, which is not a rare
 COT reading over a five-year window, and 3.0 at `|p| = 4.0`. That would make
 POSITIONING the only pillar in the model able to saturate the band, and it is the
 pillar with the weakest data behind it: futures only, one exchange only, a
-Tuesday snapshot published on Friday, and silent on the EUR crosses entirely. At
+snapshot published two days late, and silent on the EUR crosses entirely. At
 `|p| = 3.4` a 0.10-weight pillar would contribute more to a composite than the
 0.30-weight MONETARY pillar does at a typical reading, which inverts the weights
 the model declares.
@@ -756,8 +756,8 @@ so the gap is visible on the page rather than only here.
 positioning at the Chicago Mercantile Exchange, which is a small and unrepresentative
 slice of a market that trades mostly over the counter, and it says nothing at all
 about EUR-crosses or about currencies without a liquid contract. It is published
-Friday for the preceding Tuesday, so it is always at least three days stale and
-often more. And the boundaries at `|p| = 1` and `|p| = 2` are conventions, not
+two days after its snapshot, twice a week since 2026-12-14 and once a week before
+that, so it is always at least two days stale and often more. And the boundaries at `|p| = 1` and `|p| = 2` are conventions, not
 discoveries; a currency sitting at `p = 1.9` and one at `p = 2.1` are treated as
 opposite in sign while being nearly identical in reality. The pillar carries a
 low weight because of this, and the continuity of `f` at least keeps the

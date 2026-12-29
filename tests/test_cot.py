@@ -15,7 +15,9 @@ that checks one row's division passes under either reading.
 **The date.** Positions are snapped at Tuesday's close and published on Friday.
 Stamping the Friday on `period` would make a ten-day-old number look three days
 old, which is the standard way to misuse this dataset. `period` is the Tuesday
-and `released_at` is the Friday, and the two differ by three days.
+and `released_at` is the Friday, and the two differ by three days. From
+2026-12-14 the CFTC snaps on Mondays and Wednesdays and publishes two days later,
+so the rule depends on which side of that date the snapshot falls (#367).
 
 **The dollar.** There is no liquid dollar contract, so the dollar reading is the
 sign-flipped net of the other seven. Each leg has to be normalised by its own
@@ -45,6 +47,7 @@ from fbe.datasources.cot import (
     DATASETS,
     DEFAULT_DATASET,
     ROW_LIMIT,
+    SEMIWEEKLY_FROM,
     SNAPSHOT_WEEKDAYS,
     TFF_FIELDS,
     CotSource,
@@ -524,7 +527,7 @@ def test_a_monday_snapshot_in_a_holiday_week_is_released_that_friday(
 def test_a_report_date_on_any_other_weekday_is_refused(
     source: CotSource, report_date: date, weekday: str
 ) -> None:
-    """Monday and Tuesday are the only days the CFTC has ever snapped on.
+    """Monday and Tuesday are the only days the weekly schedule snapped on.
 
     The Friday is computed from the weekday, so a Wednesday would be stamped
     two days on and a Sunday five days earlier than its own period, and the
@@ -543,6 +546,96 @@ def test_a_report_date_on_any_other_weekday_is_refused(
         pytest.raises(SourceError, match=f"a {weekday} rather than a Tuesday"),
     ):
         source.fetch(["cot_net_pct_oi"], ["EUR"], START, END)
+
+
+@pytest.mark.parametrize(
+    ("snapped", "released"),
+    [
+        # The three the CFTC had published by 2026-12-29, on its own schedule.
+        (date(2026, 12, 14), "2026-12-16T20:30:00+00:00"),
+        (date(2026, 12, 16), "2026-12-18T20:30:00+00:00"),
+        (date(2026, 12, 21), "2026-12-23T20:30:00+00:00"),
+        # Summer, so a fixed offset cannot pass.
+        (date(2027, 7, 14), "2027-07-16T19:30:00+00:00"),
+        # A snapshot moved off its day by a holiday, on any other weekday, waits
+        # for a scheduled release at least two days on and is never stamped early.
+        (date(2027, 1, 19), "2027-01-22T20:30:00+00:00"),
+        (date(2027, 1, 14), "2027-01-20T20:30:00+00:00"),
+        (date(2027, 1, 15), "2027-01-20T20:30:00+00:00"),
+    ],
+)
+def test_a_semiweekly_snapshot_is_released_on_the_next_scheduled_day(
+    source: CotSource, snapped: date, released: str
+) -> None:
+    """Monday's positions publish on Wednesday and Wednesday's on Friday (#367)."""
+    with route_every_contract(
+        {"EUR": [row(CONTRACT_CODES["EUR"], report_date=snapped)]}
+    ):
+        observations = source.fetch(
+            ["cot_net_pct_oi"], ["EUR"], date(2026, 1, 1), date(2027, 12, 31)
+        )
+
+    assert observations[0].period == snapped
+    assert observations[0].released_at == datetime.fromisoformat(released)
+
+
+def test_the_schedule_changes_on_the_first_semiweekly_snapshot(
+    source: CotSource,
+) -> None:
+    """Two Mondays, one either side. The weekly rule waits for the Friday.
+
+    Stamping the old one two days on would let a run see it before it existed.
+    """
+    before = date(2026, 12, 7)
+    assert before.weekday() == SEMIWEEKLY_FROM.weekday()
+
+    with route_every_contract(
+        {
+            "EUR": [
+                row(CONTRACT_CODES["EUR"], report_date=before),
+                row(CONTRACT_CODES["EUR"], report_date=SEMIWEEKLY_FROM),
+            ]
+        }
+    ):
+        observations = source.fetch(["cot_net_pct_oi"], ["EUR"], START, END)
+
+    stamps = [item.released_at for item in observations]
+    assert [stamp.date() for stamp in stamps if stamp is not None] == [
+        date(2026, 12, 11),
+        date(2026, 12, 16),
+    ]
+
+
+@pytest.mark.parametrize("report_date", [date(2026, 12, 19), date(2026, 12, 20)])
+def test_a_weekend_report_date_is_still_refused(
+    source: CotSource, report_date: date
+) -> None:
+    """No market is open to snap, so a weekend is a misread column."""
+    with (
+        route_every_contract(
+            {"EUR": [row(CONTRACT_CODES["EUR"], report_date=report_date)]}
+        ),
+        pytest.raises(SourceError, match="weekend"),
+    ):
+        source.fetch(["cot_net_pct_oi"], ["EUR"], START, END)
+
+
+def test_the_dollar_is_derived_on_both_reports_of_a_week(source: CotSource) -> None:
+    """Every leg reports twice, and the dollar carries the same release stamps."""
+    dates = [date(2026, 12, 14), date(2026, 12, 16)]
+    with route_every_contract(
+        {
+            currency: [row(code, report_date=when) for when in dates]
+            for currency, code in CONTRACT_CODES.items()
+        }
+    ):
+        observations = source.fetch(["cot_net_pct_oi"], ["USD"], START, END)
+
+    assert [item.period for item in observations] == dates
+    assert [item.released_at.date() for item in observations if item.released_at] == [
+        date(2026, 12, 16),
+        date(2026, 12, 18),
+    ]
 
 
 def test_the_release_timestamp_is_timezone_aware(source: CotSource) -> None:

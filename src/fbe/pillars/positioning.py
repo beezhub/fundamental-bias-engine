@@ -131,15 +131,16 @@ class PositioningPillar(BasePillar):
     property the shape function exists to create: that ``f`` near zero means this
     currency's positioning says nothing, not that it is average for today.
 
-    Known failure modes: the data is old before it arrives. The COT report is a
-    Tuesday snapshot published Friday afternoon, so it is three days stale on
-    release and up to ten days stale by the end of the week it informs, which in
-    a fast repricing is the entire move. It also covers listed futures only, a
-    small and unrepresentative slice of a market that trades overwhelmingly in
-    spot and forwards through bank channels, so it reads leveraged speculative
-    accounts and is blind to real money and corporate flow. And extremes persist:
-    positioning can sit above two standard deviations for months in a strong
-    trend, during which this pillar fights the trend and loses.
+    Known failure modes: the data is old before it arrives. The COT report is published
+    two days after its snapshot, twice a week since 2026-12-14, and was three days old
+    on release and up to ten by the end of the week it informed before that. In a fast
+    repricing that is the entire move. The change of cadence also means a recent week
+    counts twice in the mean and standard deviation where an older one counts once
+    (#367). It also covers listed futures only, a small and unrepresentative slice of a
+    market that trades overwhelmingly in spot and forwards through bank channels, so it
+    reads leveraged speculative accounts and is blind to real money and corporate flow.
+    And extremes persist: positioning can sit above two standard deviations for months
+    in a strong trend, during which this pillar fights the trend and loses.
 
     The USD problem. The CFTC currency futures complex has no dollar contract;
     every contract in it is quoted against the dollar, so a net long euro
@@ -167,9 +168,8 @@ class PositioningPillar(BasePillar):
     component_indicators: Mapping[str, tuple[str, ...]] = {
         "positioning_response": (INDICATOR,),
     }
-    """One component, one weekly series. The COT report is published on Friday
-    for the Tuesday, so this is one of the two pillars whose inputs were never
-    at risk from the ramp.
+    """One component, one series, published at least weekly, so this is one of
+    the two pillars whose inputs were never at risk from the ramp.
     """
 
     @property
@@ -420,8 +420,8 @@ class PositioningPillar(BasePillar):
 
         Returns:
             One line naming the net position as a percent of open interest, the
-            Tuesday it was snapped, how many standard deviations that sits from
-            the currency's own mean, how many weekly prints that mean was taken
+            day it was snapped, how many standard deviations that sits from
+            the currency's own mean, how many prints that mean was taken
             over, and which branch of the response function it landed on. Empty
             when any of those is absent, which is the unscored case `compute`
             does not call this for.
@@ -449,6 +449,6 @@ class PositioningPillar(BasePillar):
         return (
             f"{currency} net leveraged funds {net:+.1f}% of open interest on "
             f"{history[-1].period.isoformat()}, {p:+.2f} standard deviations "
-            f"from its own mean over {int(reports)} weekly reports, "
+            f"from its own mean over {int(reports)} reports, "
             f"{self.branch(p)} branch"
         )
