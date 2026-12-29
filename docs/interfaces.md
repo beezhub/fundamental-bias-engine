@@ -29,8 +29,8 @@ script without parsing output:
 
 | Code | Meaning |
 |---:|---|
-| 0 | The command did what it was asked. |
-| 1 | It ran, but the result should not be traded on: every source failed, coverage collapsed, `doctor --strict` found a warning, or the smallest size the broker accepts breaks the risk cap. |
+| 0 | The command did what it was asked. `size` on unknown calendar coverage is here, with the reason printed on the ticket. |
+| 1 | It ran, but the result should not be traded on: every source failed, coverage collapsed, `doctor --strict` found a warning, the smallest size the broker accepts breaks the risk cap, or `size` had no engine view, conviction or rate to work from. |
 | 2 | Usage error, raised by the argument parser. |
 | 3 | A guard rule refused: `size` inside a blackout window without `--force`, a portfolio limit breached, or unknown calendar coverage over a central bank rate decision once there is a rate-decision calendar to check. Not an error, a decision. |
 
@@ -615,45 +615,66 @@ silently doubles the risk.
 | `PAIR` | required | Positional, market convention, for example `EURUSD`. |
 | `--entry`, `-e` | required | Planned entry price. |
 | `--stop`, `-s` | required | Stop price, placed beyond the trendline or channel. |
-| `--conviction` | from the engine | Override when the technical setup is better or worse than the bias. |
-| `--direction` | from the engine | Override. Sizing against the engine's bias is allowed and warned about. |
+| `--conviction` | from the engine | Override when the technical setup is better or worse than the bias. A conviction of none exits 1 unless `--risk` is given: the ladder reads it as no trade. |
+| `--direction` | from the stop | A check, not an override: a stop below the entry is a long, above it a short, and a `--direction` that disagrees is a usage error, because the two prices are probably swapped. Sizing against the engine's bias is allowed and the ticket says so. |
 | `--balance`, `-b` | configured balance | Account balance. |
 | `--risk`, `-r` | conviction-scaled | Risk fraction, for example `0.015`. Clamped to the band `RiskConfig` holds, with a warning on the ticket naming both ends. The parser refuses only a negative value; it does not restate the band, which it cannot read. |
-| `--force` | off | Size anyway inside a blackout. Exits 3 without it. |
+| `--force` | off | Size anyway inside a blackout, or past the concurrent or correlated limit. Exits 3 without it. |
 | `--format` | `table` | `table`, `json` or `csv`. |
 
 ```console
 $ fbe size EURUSD --entry 1.0850 --stop 1.0888
-EURUSD short, medium conviction (engine agrees)
+EURUSD short, medium conviction, engine agrees
 
-Balance          ZAR 2,000.00
-Intended risk    1.5%  =  ZAR 30.00
+Balance          USD 2,000.00
+Intended risk    1.50%  =  USD 30.00
 Stop distance    38.0 pips
-Pip value        ZAR 0.00176 per unit  (USDZAR 17.60)
-Unrounded        448.6 units
-Lots             0.004       (400 units, rounded down to the 0.001 step)
-At risk          ZAR 26.75   =  1.34% of balance
-Notional         ZAR 7,638
+Pip value        USD 0.0001 per unit  (quoted in USD, no conversion)
+Lots             0.07  (7,000 units, rounded down to the 0.01 step)
+At risk          USD 26.60  =  1.33% of balance
+Notional         USD 7,595
+Calendar         clear: no high-impact window on either leg
 
-Limits           journal data/journal/trades.jsonl, written 2026-09-09 18:42 UTC
-                 1 open record in the file, which is a count for the days the
-                 statement covers and not a count of what is open now
-  max_concurrent_positions  not performed  the open book is not known, so nothing
-                                           was counted against the limit of 3
+Limits           journal data/journal/trades.jsonl does not exist: 0 open
+                 records, a fresh install with no trades
+  max_concurrent_positions  not performed  the open book is not known, so
+                                           nothing was counted against the limit
+                                           of 3
   max_correlated_exposure   not performed  the open book is not known, so the only
-                                           exposure that could be totalled is this
-                                           trade's own two legs
-  max_daily_loss            not performed  realised_pnl_today was not supplied
+                                           exposure that could be totalled is the
+                                           proposed position's own two legs, which
+                                           is not an exposure figure; limit 4.0%
+                                           per currency
+  max_daily_loss            not performed  realised_pnl_today was not supplied, so
+                                           nothing was compared against the limit
+                                           of USD -80.00; 0.0 would have been a
+                                           reading and None is the absence of one
   max_drawdown_pause        not performed  equity_peak was not supplied and nothing
-                                           here records a balance history
+                                           in this repository records a balance
+                                           history, so the 10.0% pause was not
+                                           compared against anything
 
 Warnings
-  Lot rounding cuts the risk by 11%. Size and R-multiples are measured on
-  ZAR 26.75, not ZAR 30.00.
-  If your broker's step is 0.01 lots, the smallest size it accepts is 1,000
-  units, which risks ZAR 66.88 on this stop, 3.3% of balance and outside the
-  plan's 1-2% band. Skip the trade rather than break the band.
+  broker:unconfirmed: generic-retail-micro is an unconfirmed profile. Its min_lot
+  0.01, lot_step 0.01 and contract_size 100000 decide which pairs are tradeable
+  and have not been checked against a broker contract specification; confirm them
+  per docs/risk-and-execution.md section 7.
 ```
+
+The terminal prints each limit and warning on one line. They are wrapped here to
+fit the page. When the journal exists, the limits block opens with its path, the
+time the file was last written and how many open records it holds.
+
+The spot rate is the one input that may reach the network. The engine's view and
+the calendar are read from the cache, so the ticket sizes against the view the
+trader was looking at. `--offline` makes the rate cache only too. No source
+supplies a rate into ZAR, so on a rand account every pair exits 1 naming the
+missing rate rather than being sized at a guess.
+
+Two warnings come from outside the sizing arithmetic. `engine:not_tradeable`
+lists the reasons the engine would not trade the pair, thin data for one, and
+`event:global` names an event with no single currency, such as a G20 summit.
+Neither changes the exit code.
 
 The limits block is read from the journal on every run. There is no flag to skip
 it: `check_limits` can only compare against a book it is given, and a limit check
@@ -690,8 +711,8 @@ parse means the book is not known, which is not the same as empty:
 ```console
 $ fbe size EURUSD --entry 1.0850 --stop 1.0888
 ...
-Limits           journal data/journal/trades.jsonl could not be parsed, so even
-                 the count for the days it covers is not known
+Limits           journal data/journal/trades.jsonl could not be read (...), so
+                 even the count for the days it covers is not known
   max_concurrent_positions  not performed  the open book is not known
   max_correlated_exposure   not performed  the open book is not known
   max_daily_loss            not performed  realised_pnl_today was not supplied
@@ -707,9 +728,9 @@ figure is overstated by exactly that ratio. Every money field on the ticket,
 
 ```console
 $ fbe size USDJPY --entry 147.20 --stop 147.90
-Refusing to size: USD CPI at 14:30 puts USDJPY in a blackout from 14:00 to
-15:30, and the plan says to stand aside around high-impact news.
-Re-run after 15:30, or pass --force if you are deliberately trading the event.
+Refusing to size: USD CPI m/m at 2026-09-09 12:30 UTC puts USDJPY in a news
+window, and the plan says to stand aside around high-impact news.
+Re-run after 13:30 UTC, or pass --force if you are deliberately trading the event.
 (exit 3)
 ```
 
