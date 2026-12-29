@@ -19,6 +19,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -51,6 +52,9 @@ from fbe.types import (
 runner = CliRunner()
 
 INTERFACES = Path(__file__).resolve().parents[1] / "docs" / "interfaces.md"
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+"""Colour escapes. CI exports ``FORCE_COLOR``, and they split option names."""
 
 USAGE_ERROR = 2
 """Click's exit code for a value the parser or the command refused."""
@@ -270,7 +274,7 @@ def size(
 
     config_path = config_file(tmp_path, account_currency)
     result = runner.invoke(app, ["--config", str(config_path), *before, "size", *args])
-    output = result.output
+    output = ANSI.sub("", result.output)
     if result.exception is not None and not isinstance(result.exception, SystemExit):
         output = f"{output}\n{result.exception!r}"
     return result.exit_code, output, seen
