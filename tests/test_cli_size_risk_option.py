@@ -13,16 +13,15 @@ The fix is deletion: `fbe.risk.position_size` already clamps to the configured
 band and says so in a warning, so the parser has nothing to add except a floor
 at zero, which is a sanity check and not a policy.
 
-``size`` is still a stub, so every invocation that parses ends in
-`NotImplementedError` inside the command. The tests here assert on the
-parsing step alone: a usage error exits 2 with Click's range message, and
-anything else means the number reached the command.
+The tests here assert on the parsing step alone: a usage error exits 2 naming
+an invalid value, and anything else means the number reached the command.
 """
 
 from __future__ import annotations
 
 import ast
 import inspect
+import re
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -36,9 +35,16 @@ runner = CliRunner()
 USAGE_ERROR = 2
 """Click's exit code for a value the parser refused."""
 
-RANGE_MESSAGE = "is not in the range"
-"""The phrase Click prints when ``min`` or ``max`` on an option refuses a
-value. Its presence is what tells a parser refusal from anything else."""
+INVALID_VALUE = "Invalid value for"
+"""What the parser prints when ``min`` or ``max`` on an option refuses a value.
+
+The stable half of the message. Typer 0.30 reworded the other half, from "is not
+in the range" to "Input should be greater than or equal to", and an assertion on
+the old words fails there while its negative passes without checking anything.
+"""
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+"""Colour escapes. CI exports ``FORCE_COLOR``, and they split option names."""
 
 
 def _config_with_ceiling(tmp_path: Path, ceiling: float) -> Path:
@@ -61,7 +67,7 @@ def _size(path: Path, *args: str) -> tuple[int, str]:
         ["--config", str(path), "size", "EURUSD", "--entry", "1.085", "--stop"]
         + ["1.0835", *args],
     )
-    return result.exit_code, result.output
+    return result.exit_code, ANSI.sub("", result.output)
 
 
 def test_a_risk_above_the_shipped_ceiling_reaches_the_command(tmp_path: Path) -> None:
@@ -76,12 +82,12 @@ def test_a_risk_above_the_shipped_ceiling_reaches_the_command(tmp_path: Path) ->
     code, output = _size(path, "--risk", "0.03")
 
     assert code != USAGE_ERROR
-    assert RANGE_MESSAGE not in output
+    assert INVALID_VALUE not in output
 
     code, output = _size(path, "--risk", "0.018")
 
     assert code != USAGE_ERROR
-    assert RANGE_MESSAGE not in output
+    assert INVALID_VALUE not in output
 
 
 def test_a_negative_risk_is_still_refused_by_the_parser(tmp_path: Path) -> None:
@@ -95,7 +101,8 @@ def test_a_negative_risk_is_still_refused_by_the_parser(tmp_path: Path) -> None:
     code, output = _size(path, "--risk", "-0.01")
 
     assert code == USAGE_ERROR
-    assert RANGE_MESSAGE in output
+    assert INVALID_VALUE in output
+    assert "--risk" in output
 
 
 def test_the_help_names_the_config_and_quotes_no_band(tmp_path: Path) -> None:

@@ -71,7 +71,7 @@ the repository root so the row can be checked against the file it names, which
 | `src/fbe/report.py` | Implemented. The dated Markdown, its JSON sidecar and the run-to-run diff. |
 | `src/fbe/pillar_audit.py` | Implemented. The cross-section diagnostic behind `fbe score --audit`. |
 | `src/fbe/dashboard/*` | Implemented. The page, the publishing checks and the one file it writes. |
-| `src/fbe/cli.py` | In progress |
+| `src/fbe/cli.py` | Implemented. Every command, `fbe size` the last of them. |
 
 **How to tell without checking this table:** a stub raises `NotImplementedError`
 with a message naming the fully qualified callable and pointing at the phase of

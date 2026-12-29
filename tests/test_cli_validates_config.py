@@ -428,15 +428,13 @@ def test_validate_is_called_from_exactly_two_places() -> None:
 
 
 @pytest.mark.parametrize(
-    "command", ["score", "bias", "report", "journal_add", "journal_import"]
+    "command", ["score", "bias", "report", "size", "journal_add", "journal_import"]
 )
 def test_each_scoring_command_calls_the_guard(command: str) -> None:
     """Criterion 3, the half that says the guard is actually wired.
 
-    `dashboard` and `size` are still stubs and are deliberately not asserted
-    here. They are named in `docs/interfaces.md` as commands that must validate,
-    and the point of the shared helper is that they pick it up by calling it
-    when they land.
+    `dashboard` is deliberately not asserted here: `docs/interfaces.md` leaves it
+    off the list because it neither scores nor sizes.
     """
     assert command in _callers_of("_require_valid_config")
 

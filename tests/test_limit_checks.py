@@ -14,11 +14,9 @@ holding a not-performed outcome cannot report itself all clear, and the fact
 that a `fbe.types.PositionSize` cannot be mistaken for an open position.
 
 The behaviour tests were guarded with a strict expected failure on
-``NotImplementedError``. Strict was the point: the guard removes itself. The
-guard on `fbe.risk.check_limits` has now done its job and is gone, and the
-assertions underneath run against the real function. The three ticket tests keep
-theirs, because `fbe.cli.size` is still scaffolded for Phase 4 and its contract
-is in flight on #45.
+``NotImplementedError``. Strict was the point: the guard removes itself. Both
+guards have now done their job and are gone: the one on `fbe.risk.check_limits`
+first, and the one on the three ticket tests when `fbe.cli.size` landed (#339).
 
 Money figures are ZAR throughout, on the plan's R2,000 balance, so the
 percentages in the assertions are the ones the trading plan quotes.
@@ -57,6 +55,7 @@ from fbe.risk import (
     check_limits,
 )
 from fbe.types import Conviction, Direction, PositionSize
+from tests.test_cli_size import stand_in
 
 PACKAGE_ROOT = Path(fbe.__file__).resolve().parent
 RISK_DOC = Path(__file__).resolve().parents[1] / "docs" / "risk-and-execution.md"
@@ -74,12 +73,6 @@ Midday so that a machine running several hours either side of UTC still renders
 the same calendar date, and the assertion does not depend on the developer's
 timezone.
 """
-
-scaffolded_cli = pytest.mark.xfail(
-    raises=NotImplementedError,
-    strict=True,
-    reason="fbe.cli.size is scaffolded; see docs/roadmap.md Phase 4",
-)
 
 
 def _proposed(
@@ -803,7 +796,7 @@ def test_section_eight_tells_the_owner_which_limits_are_theirs() -> None:
     assert "last two every time" not in section
 
 
-# --- the ticket, guarded until Phase 4 --------------------------------------
+# --- the ticket ---------------------------------------------------------------
 
 
 def _journal_line(record: TradeRecord) -> str:
@@ -855,7 +848,15 @@ def fixture_journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-def _size(pair: str = "USDJPY") -> str:
+def _size(monkeypatch: pytest.MonkeyPatch, pair: str = "USDJPY") -> str:
+    """Run the ticket on a dollar account, with its other inputs stood in for.
+
+    The limits block is part of a ticket, so a size has to exist first. A dollar
+    account prices USDJPY from one cached rate, which the engine has a source
+    for; a rand account has none and would be refused before any block printed.
+    """
+    monkeypatch.setenv("FBE_RISK_ACCOUNT_CURRENCY", "USD")
+    stand_in(monkeypatch, rates={"USDJPY": 155.0})
     runner = CliRunner()
     result = runner.invoke(
         app,
@@ -865,9 +866,8 @@ def _size(pair: str = "USDJPY") -> str:
     return result.stdout
 
 
-@scaffolded_cli
 def test_the_ticket_states_what_the_limits_were_checked_against(
-    fixture_journal: Path,
+    fixture_journal: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Criteria 5 and 8. The basis is printed, and not performed says so.
 
@@ -876,7 +876,7 @@ def test_the_ticket_states_what_the_limits_were_checked_against(
     limit. Without the first three, a reader cannot tell a clear concurrent
     limit from a journal that was three days stale.
     """
-    output = _size()
+    output = _size(monkeypatch)
 
     assert re.search(r"\b1\b[^\n]*open", output, re.IGNORECASE), output
     assert str(fixture_journal) in output
@@ -886,7 +886,6 @@ def test_the_ticket_states_what_the_limits_were_checked_against(
     assert "not performed" in output.lower()
 
 
-@scaffolded_cli
 def test_an_unreadable_journal_says_open_positions_are_not_known(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -899,13 +898,12 @@ def test_an_unreadable_journal_says_open_positions_are_not_known(
     path.write_text("{not json at all\n")
     monkeypatch.setenv("FBE_DATA_JOURNAL_DIR", str(path.parent))
 
-    output = _size()
+    output = _size(monkeypatch)
 
     assert "not known" in output.lower()
     assert output.lower().count("not performed") >= 2
 
 
-@scaffolded_cli
 def test_an_absent_journal_is_zero_open_positions_and_names_the_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -913,7 +911,7 @@ def test_an_absent_journal_is_zero_open_positions_and_names_the_path(
     path = tmp_path / "trades.jsonl"
     monkeypatch.setenv("FBE_DATA_JOURNAL_DIR", str(path.parent))
 
-    output = _size()
+    output = _size(monkeypatch)
 
     assert re.search(r"\b0\b[^\n]*open", output, re.IGNORECASE), output
     assert str(path) in output
