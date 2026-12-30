@@ -38,6 +38,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from fbe.cli import EXIT_OK, EXIT_UNUSABLE, app
+from fbe.clock import to_sast
 from fbe.config import Config, DataConfig, RiskConfig, ScoringConfig
 from fbe.dashboard.build import build_dashboard, check_constraints, render_dashboard
 from fbe.report import load_report, write_report
@@ -570,7 +571,7 @@ def test_the_output_says_which_run_is_on_the_page(
     result = run_command(monkeypatch, reports, "--out", str(tmp_path / "page.html"))
 
     assert "2026-09-07" in result.output
-    assert f"{report.generated_at:%Y-%m-%d %H:%M}" in result.output
+    assert f"{to_sast(report.generated_at):%Y-%m-%d %H:%M %Z}" in result.output
 
 
 def test_a_relative_output_path_can_still_be_opened(

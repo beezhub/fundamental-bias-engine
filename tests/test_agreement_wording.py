@@ -38,6 +38,7 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 import fbe
+from fbe.clock import to_sast
 from fbe.config import ScoringConfig
 from fbe.report import render_report
 from fbe.types import BiasReport, Conviction, Direction, PairBias, TradeIdea
@@ -108,6 +109,7 @@ def _idea() -> SimpleNamespace:
 
 def _base_context() -> dict[str, Any]:
     return {
+        "sast": to_sast,
         "report": SimpleNamespace(
             asof=ASOF,
             generated_at=GENERATED_AT,

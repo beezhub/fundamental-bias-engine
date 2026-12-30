@@ -44,6 +44,7 @@ from fbe.bias import (
     blocking,
     kind_of,
 )
+from fbe.clock import to_sast
 from fbe.dashboard.build import render_dashboard
 from fbe.report import _calendar_unread, render_report
 from fbe.types import BiasReport, Conviction, Direction, PairBias, TradeIdea
@@ -100,6 +101,7 @@ def _report_context(pairs: tuple[PairBias, ...]) -> dict[str, Any]:
     and the rest of the page only has to not raise.
     """
     return {
+        "sast": to_sast,
         "report": SimpleNamespace(
             asof=ASOF,
             generated_at=GENERATED_AT,

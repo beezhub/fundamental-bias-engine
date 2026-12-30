@@ -412,8 +412,8 @@ a dispersion of 1.31, and `conviction_for` demotes on each.
 Every row carries `cost:unchecked`, because no execution layer supplies a
 dealing cost yet. Since #335 the command reads the news calendar for today: each
 pair lists its own release windows as a non-blocking `event:window`, for example
-`event:window: USD CPI y/y at 2026-10-05 12:30 UTC, no entries 12:00 to 13:30
-UTC`, and a calendar that could not be read gives `event:unknown` with the
+`event:window: USD CPI y/y at 2026-10-05 14:30 SAST, no entries 14:00 to 15:30
+SAST`, and a calendar that could not be read gives `event:unknown` with the
 reason. A release later in the day never blocks a pair or lowers its tier: there
 is news on most days, and the owner's rule is to avoid entering inside the
 window, which is checked at the entry moment. A run for any date other than
@@ -728,9 +728,9 @@ figure is overstated by exactly that ratio. Every money field on the ticket,
 
 ```console
 $ fbe size USDJPY --entry 147.20 --stop 147.90
-Refusing to size: USD CPI m/m at 2026-09-09 12:30 UTC puts USDJPY in a news
+Refusing to size: USD CPI m/m at 2026-09-09 14:30 SAST puts USDJPY in a news
 window, and the plan says to stand aside around high-impact news.
-Re-run after 13:30 UTC, or pass --force if you are deliberately trading the event.
+Re-run after 15:30 SAST, or pass --force if you are deliberately trading the event.
 (exit 3)
 ```
 
@@ -969,7 +969,7 @@ those, one trade at a time.
 $ fbe journal import open-positions.csv
 2 open positions in the file, 0 already in the journal.
 
-EURAUD sell 0.01 at 1.61196, ticket 1000000003, opened 2026-10-06 16:43 UTC
+EURAUD sell 0.01 at 1.61196, ticket 1000000003, opened 2026-10-06 18:43 SAST
   Stop loss (Enter to skip this trade): 1.61500
   1R = 30.4 pips. The amount it risks is not known from the cache.
   Take profit (optional): 1.60500
@@ -977,7 +977,7 @@ Recorded EURAUD short, 0.01 lots, 30.4 pip stop.
 No money figures: no rate from AUD to USD: [...]
 Engine that day: short, low conviction, spread -1.76. Aligned.
 
-USDJPY buy 0.01 at 158.062, ticket 1000000002, opened 2026-10-06 15:37 UTC
+USDJPY buy 0.01 at 158.062, ticket 1000000002, opened 2026-10-06 17:37 SAST
   Stop loss (Enter to skip this trade):
   Skipped. It will be asked again on the next import.
 ```
@@ -1340,9 +1340,11 @@ Single column, in the order the trading day needs it:
    Every time on this page prints its zone. The instants are aware UTC and the
    page is read away from the machine that built it, where nothing else on
    screen fixes the zone: a bare `13:00` read in Johannesburg stands aside two
-   hours late. The strip prints UTC rather than converting, because the
-   renderer cannot know where the page will be opened. `fbe calendar` does
-   convert, because it runs on the owner's own machine.
+   hours late. The page prints SAST, the owner's zone, through
+   `fbe.clock`, and so do the report and every command but `fbe calendar`,
+   which prints the machine's own zone with its offset. Stored files stay in
+   UTC: the JSON sidecar, the journal and the `--opened` and `--closed`
+   options.
 
    **An empty strip is not a clear strip.** The windows are drawn from the
    events the run held, and a run whose calendar was not consulted, or was

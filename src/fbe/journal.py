@@ -33,6 +33,7 @@ from statistics import NormalDist
 from typing import TypeVar
 
 from fbe.calendar_guard import OpenPositionAction
+from fbe.clock import to_sast
 from fbe.config import DataConfig, RiskConfig
 from fbe.types import Conviction, Direction, PillarName
 
@@ -1450,8 +1451,8 @@ def _weekly_flags(ordered: Sequence[TradeRecord]) -> list[DisciplineFlag]:
                 occurred_at=first.opened_at,
                 detail=(
                     f"{count} entries in the seven days from "
-                    f"{first.opened_at:%Y-%m-%d %H:%M}, above the {allowed} "
-                    f"a selective week is expected to hold"
+                    f"{to_sast(first.opened_at):%Y-%m-%d %H:%M %Z}, above "
+                    f"the {allowed} a selective week is expected to hold"
                 ),
             )
         )

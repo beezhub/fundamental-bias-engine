@@ -75,8 +75,8 @@ def test_a_leg_release_is_listed_as_its_window() -> None:
     """USD CPI at 12:30 shuts USD pairs from 12:00 to 13:30."""
     (note,) = week(release()).windows("USD", DAY)
 
-    assert "USD CPI y/y at 2026-10-05 12:30 UTC" in note
-    assert "no entries 12:00 to 13:30 UTC" in note
+    assert "USD CPI y/y at 2026-10-05 14:30 SAST" in note
+    assert "no entries 14:00 to 15:30 SAST" in note
 
 
 def test_only_that_currency_and_that_day_are_listed() -> None:
@@ -361,7 +361,7 @@ def test_refresh_caches_the_week_and_says_so(
 
     REAL_REFRESH_CALENDAR(Config())  # type: ignore[operator]
 
-    assert "Calendar: 2 events cached, through 2026-10-09 23:00 UTC." in (
+    assert "Calendar: 2 events cached, through 2026-10-10 01:00 SAST." in (
         capsys.readouterr().out
     )
     assert cli._refresh_calendar is not REAL_REFRESH_CALENDAR

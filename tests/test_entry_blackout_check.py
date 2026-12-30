@@ -98,7 +98,7 @@ def test_an_entry_inside_a_window_is_recorded_as_inside_it(
     assert state is BlackoutCheck.INSIDE_WINDOW
     assert notice is not None
     assert "USD CPI y/y" in notice
-    assert "13:30 UTC" in notice
+    assert "15:30 SAST" in notice
 
 
 def test_the_same_pair_earlier_that_day_is_clear(entry_check: list[DataConfig]) -> None:
@@ -188,7 +188,7 @@ def test_journal_add_records_the_check_and_does_not_refuse(
         "fbe.cli._entry_blackout",
         lambda config, pair, when: (
             BlackoutCheck.INSIDE_WINDOW,
-            "Entered inside a news window: USD CPI y/y at 2026-10-05 12:30 UTC.",
+            "Entered inside a news window: USD CPI y/y at 2026-10-05 14:30 SAST.",
         ),
     )
 

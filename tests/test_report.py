@@ -82,6 +82,7 @@ CONTEXT_KEYS = {
     "pairs",
     "unknown_prefix",
     "calendar_unread",
+    "sast",
 }
 """The keys `fbe.report.build_context` documents.
 
