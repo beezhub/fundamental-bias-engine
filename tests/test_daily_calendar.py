@@ -229,7 +229,7 @@ def test_the_owners_case_a_1230_release_leaves_the_pair_tradeable() -> None:
     assert not blocking(filtered.blockers)
     assert [m for m in filtered.blockers if kind_of(m) == "event:window"]
     assert "event:unchecked" not in filtered.blockers
-    assert shortlist([filtered], limit=3) == (filtered,)
+    assert shortlist([filtered], limit=3, min_agreement=0.6) == (filtered,)
 
 
 def test_a_pair_with_no_release_carries_no_window() -> None:

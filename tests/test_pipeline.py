@@ -20,9 +20,16 @@ import pytest
 
 from fbe import pipeline
 from fbe.calendar_guard import DailyCalendar
-from fbe.config import Config, RiskConfig
+from fbe.config import Config, RiskConfig, ScoringConfig
 from fbe.datasources.collect import CollectionResult
-from fbe.types import Conviction, CurrencyScore, Observation, PairBias
+from fbe.types import (
+    Conviction,
+    CurrencyScore,
+    Observation,
+    PairBias,
+    PillarName,
+    PillarScore,
+)
 from tests.test_cli_report import ASOF, OBSERVATION, SCORES, bias, score
 
 
@@ -161,3 +168,95 @@ def test_the_run_carries_its_scores_and_date(
 
     assert run.asof == ASOF
     assert run.currencies == scores
+
+
+# --- weak agreement and missing data are named --------------------------------
+
+
+def test_a_weak_pair_is_named_rather_than_vanishing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both halves read the config: the shortlist and the line explaining it."""
+    _stub(monkeypatch, biases=(replace(bias(), agreement=0.587),))
+
+    def built(floor: float) -> tuple[int, str]:
+        config = Config(scoring=ScoringConfig(min_agreement=floor))
+        run = pipeline.build_run(config, ASOF, read_calendar=_no_calendar([]))
+        return len(run.shortlist), " ".join(run.warnings)
+
+    count, warnings = built(0.6)
+    assert count == 0
+    assert "under 60% of pillar weight agrees: EURUSD 58%." in warnings
+
+    count, warnings = built(0.5)
+    assert count == 1
+    assert "Kept off the shortlist" not in warnings
+
+
+def _monetary(
+    currency: str,
+    weight: float,
+    freshness: Mapping[str, float],
+    coverage: float,
+    z: float | None = 0.5,
+) -> CurrencyScore:
+    """One currency carrying one pillar, with its input dated 2026-12-17."""
+    seen = replace(
+        OBSERVATION, currency=currency, indicator="yield_2y", period=date(2026, 12, 17)
+    )
+    pillar = PillarScore(
+        pillar=PillarName.MONETARY,
+        currency=currency,
+        raw=1.0,
+        z=z,
+        score=0.5,
+        weight=weight,
+        asof=ASOF,
+        inputs=(seen,),
+        diagnostics={f"freshness.{key}": value for key, value in freshness.items()},
+    )
+    return replace(
+        score(currency, 0.5, 1),
+        pillars={PillarName.MONETARY: pillar},
+        coverage=coverage,
+    )
+
+
+FULL = {"policy_rate": 1.0, "yield_2y": 1.0}
+
+
+def test_a_currency_with_all_its_data_gets_no_gap_line() -> None:
+    whole = _monetary("USD", 0.30, FULL, 1.0)
+
+    assert pipeline.data_gap_notes((whole,), ScoringConfig()) == ()
+
+
+def test_an_input_that_cost_no_weight_is_not_called_missing() -> None:
+    """Terms of trade is absent for the dollar by design, at full weight."""
+    rows = (
+        _monetary("AUD", 0.30, {**FULL, "terms_of_trade": 1.0}, 1.0),
+        _monetary("USD", 0.30, FULL, 1.0),
+    )
+
+    assert pipeline.data_gap_notes(rows, ScoringConfig()) == ()
+
+
+def test_each_kind_of_gap_is_worded_apart_and_the_thinnest_comes_first() -> None:
+    rows = (
+        _monetary("USD", 0.30, FULL, 1.0),
+        _monetary("NZD", 0.20, {"policy_rate": 1.0, "yield_2y": 0.5}, 0.865),
+        _monetary("AUD", 0.20, {"yield_2y": 1.0}, 0.97),
+        _monetary("GBP", 0.09, {"policy_rate": 1.0, "yield_2y": 0.0}, 0.745),
+        _monetary("CHF", 0.0, {}, 0.70, z=None),
+    )
+
+    assert pipeline.data_gap_notes(rows, ScoringConfig()) == (
+        "CHF scored on 70% of its data. Short on monetary (no usable data). "
+        "Below 80%, so every CHF pair is marked down one conviction tier.",
+        "GBP scored on 74% of its data. Short on monetary "
+        "(yield_2y too old, newest 2026-12-17). "
+        "Below 80%, so every GBP pair is marked down one conviction tier.",
+        "NZD scored on 86% of its data. Short on monetary "
+        "(yield_2y ageing, counts 50%, newest 2026-12-17).",
+        "AUD scored on 97% of its data. Short on monetary (policy_rate missing).",
+    )
