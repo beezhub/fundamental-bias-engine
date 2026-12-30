@@ -33,6 +33,7 @@ __all__ = [
     "direction_for",
     "conviction_for",
     "agreement",
+    "agreement_too_weak",
     "apply_filters",
     "shortlist",
     "AGREEMENT_TIE_EPSILON",
@@ -1213,7 +1214,30 @@ def _calendar_entries(
     return entries
 
 
-def shortlist(biases: Sequence[PairBias], limit: int) -> Sequence[PairBias]:
+def agreement_too_weak(bias: PairBias, min_agreement: float) -> bool:
+    """Whether a pair would be shortlisted if its pillars agreed more.
+
+    Args:
+        bias: One filtered bias from `apply_filters`.
+        min_agreement: ``config.scoring.min_agreement``, a fraction of pillar
+            weight.
+
+    Returns:
+        True for a tradeable pair with a conviction whose agreement is below
+        the floor. False for a pair another rule already dropped, so a report
+        listing these names only the ones agreement kept out.
+
+    """
+    return (
+        bias.tradeable
+        and bias.conviction != Conviction.NONE
+        and bias.agreement < min_agreement
+    )
+
+
+def shortlist(
+    biases: Sequence[PairBias], limit: int, *, min_agreement: float
+) -> Sequence[PairBias]:
     """Pick the handful of pairs worth putting on a chart today.
 
     Args:
@@ -1227,6 +1251,9 @@ def shortlist(biases: Sequence[PairBias], limit: int) -> Sequence[PairBias]:
             cap to 2 would still be handed three ideas and refused the third at
             the ticket. ``0`` returns nothing, for a run where the risk rules
             permit no new positions.
+        min_agreement: Agreement below which a pair is left off, normally
+            ``config.scoring.min_agreement``. Required for the reason ``limit``
+            is: a default here would be a second copy of the threshold.
 
     Returns:
         Up to ``limit`` tradeable biases, best first, as a tuple. Ordered by
@@ -1241,10 +1268,17 @@ def shortlist(biases: Sequence[PairBias], limit: int) -> Sequence[PairBias]:
     Selection rules, in order:
 
         1. Drop anything with ``tradeable`` false or conviction `Conviction.NONE`.
-        2. Sort by conviction, then by ``abs(spread)``.
-        3. Walk the sorted list and skip any pair sharing a currency with one
+        2. Drop anything `agreement_too_weak` names. Before the walk, so a weak
+           pair never uses up a currency a better one needs.
+        3. Sort by conviction, then by ``abs(spread)``.
+        4. Walk the sorted list and skip any pair sharing a currency with one
            already taken.
-        4. Stop at ``limit``.
+        5. Stop at ``limit``.
+
+    Why agreement is a floor here and only a cap in `conviction_for`. The table
+    of 28 shows every lean the engine has, weak ones included. The shortlist is
+    what the owner acts on, and the owner's ruling is that a contested idea does
+    not belong on it (ADR 0019). Whether that improves results is not measured.
 
     Why the extremes of the ranking and not the middle. The composite is an
     ordering statement, and an ordering is most reliable at its ends. The gap
@@ -1283,7 +1317,11 @@ def shortlist(biases: Sequence[PairBias], limit: int) -> Sequence[PairBias]:
         raise ValueError(f"shortlist limit must be non-negative, got {limit}")
 
     candidates = [
-        bias for bias in biases if bias.tradeable and bias.conviction != Conviction.NONE
+        bias
+        for bias in biases
+        if bias.tradeable
+        and bias.conviction != Conviction.NONE
+        and not agreement_too_weak(bias, min_agreement)
     ]
     candidates.sort(
         key=lambda bias: (

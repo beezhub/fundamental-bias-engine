@@ -220,7 +220,8 @@ class ScoringConfig:
     min_spread_high: float = 2.50
     min_agreement: float = 0.60
     """Agreement below which conviction is capped at `Conviction.LOW`, in
-    ``bias.conviction_for``. Compared against ``PairBias.agreement``, which is
+    ``bias.conviction_for``, and below which ``bias.shortlist`` leaves the pair
+    off (ADR 0019). Compared against ``PairBias.agreement``, which is
     ``sum of w_pair over agreeing / sum of w_pair over considered``, where
     ``w_pair`` is the mean of the two legs' post-staleness effective weights.
     ``docs/scoring-spec.md`` section 5.3 defines it and ``bias.agreement``

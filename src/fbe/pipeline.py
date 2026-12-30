@@ -19,18 +19,30 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from fbe.bias import apply_filters, build_pair_biases, shortlist
+from fbe.bias import (
+    agreement_too_weak,
+    apply_filters,
+    build_pair_biases,
+    shortlist,
+)
 from fbe.calendar_guard import CalendarCoverage, DailyCalendar
 from fbe.datasources import ALL_SOURCES, CalendarSource
 from fbe.datasources.base import SourceError
 from fbe.datasources.collect import collect, lookback_start
 from fbe.pillars import default_pillars
 from fbe.scoring import score_currencies
-from fbe.types import BiasReport, CurrencyScore, PairBias, TradeIdea
+from fbe.types import (
+    BiasReport,
+    CurrencyScore,
+    PairBias,
+    PillarName,
+    PillarScore,
+    TradeIdea,
+)
 from fbe.universe import G10
 
 if TYPE_CHECKING:
-    from fbe.config import Config
+    from fbe.config import Config, ScoringConfig
 
 __all__ = [
     "CalendarReader",
@@ -39,8 +51,10 @@ __all__ = [
     "build_run",
     "coverage_collapsed",
     "daily_calendar",
+    "data_gap_notes",
     "filtered_pairs",
     "score_notes",
+    "weak_agreement_notes",
 ]
 
 CalendarReader = Callable[["Config", date], DailyCalendar | None]
@@ -49,6 +63,13 @@ CalendarReader = Callable[["Config", date], DailyCalendar | None]
 Injected into `build_run` rather than imported, so a caller decides where the
 clock comes from and a test can switch the network fetch off.
 """
+
+
+_FRESHNESS_PREFIX = "freshness."
+"""How `fbe.pillars.base` keys a component's freshness in the diagnostics."""
+
+_WEIGHT_TOLERANCE = 1e-9
+"""Slack for float noise when comparing an effective weight to its prior."""
 
 
 class UnusableRunError(Exception):
@@ -145,9 +166,18 @@ def build_run(
         # shortlisting more trades than the risk rules permit to be open.
         shortlist=tuple(
             TradeIdea(bias=row)
-            for row in shortlist(pairs, config.risk.max_concurrent_positions)
+            for row in shortlist(
+                pairs,
+                config.risk.max_concurrent_positions,
+                min_agreement=config.scoring.min_agreement,
+            )
         ),
-        warnings=(*score_notes(scores), *bias_notes(consulted=daily is not None)),
+        warnings=(
+            *weak_agreement_notes(pairs, config.scoring),
+            *data_gap_notes(scores, config.scoring),
+            *score_notes(scores),
+            *bias_notes(consulted=daily is not None),
+        ),
         config_digest=config.digest(),
     )
 
@@ -213,6 +243,121 @@ def score_notes(rows: Sequence[CurrencyScore]) -> tuple[str, ...]:
             if score.z is None and score.notes and score.notes not in seen:
                 seen.append(score.notes)
     return tuple(seen)
+
+
+def weak_agreement_notes(
+    pairs: Sequence[PairBias], config: ScoringConfig
+) -> tuple[str, ...]:
+    """Name the pairs the agreement floor kept off the shortlist.
+
+    Args:
+        pairs: The run's filtered pairs.
+        config: Supplies ``min_agreement``.
+
+    Returns:
+        One line naming each pair with its agreement, widest spread first, or
+        nothing when the floor removed none. Printed because an idea that
+        vanishes without a reason reads as one the engine never had.
+
+    """
+    weak = sorted(
+        (row for row in pairs if agreement_too_weak(row, config.min_agreement)),
+        key=lambda row: (-abs(row.spread), row.pair),
+    )
+    if not weak:
+        return ()
+    named = ", ".join(f"{row.pair} {int(row.agreement * 100)}%" for row in weak)
+    return (
+        "Kept off the shortlist because under "
+        f"{config.min_agreement:.0%} of pillar weight agrees: {named}.",
+    )
+
+
+def data_gap_notes(
+    scores: Sequence[CurrencyScore], config: ScoringConfig
+) -> tuple[str, ...]:
+    """Say which currencies scored on incomplete data, and what was missing.
+
+    Args:
+        scores: Every currency the scorer returned.
+        config: Supplies the configured pillar weights and
+            ``coverage_demotion``.
+
+    Returns:
+        One line per currency short of data, thinnest first. A currency whose
+        every pillar kept its full weight gets no line.
+
+        A pillar is reported only when its effective weight fell below its
+        configured one, which is the scorer's own test of a gap. An input the
+        model never expected for a currency, such as terms of trade for the
+        dollar, costs no weight and so is not called missing.
+
+    """
+    expected: dict[PillarName, set[str]] = {}
+    for row in scores:
+        for name, pillar in row.pillars.items():
+            expected.setdefault(name, set()).update(_freshness(pillar))
+
+    notes = []
+    for row in sorted(scores, key=lambda row: (row.coverage, row.currency)):
+        gaps = [
+            f"{name.value} ({_pillar_gap(pillar, expected[name])})"
+            for name, pillar in row.pillars.items()
+            if pillar.weight < config.weights[name] - _WEIGHT_TOLERANCE
+        ]
+        if not gaps:
+            continue
+        note = (
+            f"{row.currency} scored on {int(row.coverage * 100)}% of its data. "
+            f"Short on {'; '.join(gaps)}."
+        )
+        if row.coverage < config.coverage_demotion:
+            note += (
+                f" Below {config.coverage_demotion:.0%}, so every "
+                f"{row.currency} pair is marked down one conviction tier."
+            )
+        notes.append(note)
+    return tuple(notes)
+
+
+def _freshness(pillar: PillarScore) -> dict[str, float]:
+    """Read each component's freshness factor off a pillar's diagnostics."""
+    return {
+        key.removeprefix(_FRESHNESS_PREFIX): factor
+        for key, factor in pillar.diagnostics.items()
+        if key.startswith(_FRESHNESS_PREFIX)
+    }
+
+
+def _pillar_gap(pillar: PillarScore, expected: set[str]) -> str:
+    """Name the inputs that cost one pillar its weight.
+
+    Args:
+        pillar: A pillar whose effective weight is below its configured one.
+        expected: Every component any currency had for this pillar in the run.
+
+    Returns:
+        ``yield_2y too old, newest 2026-12-17, retail_sales_yoy missing``. An
+        input past its limit counts for nothing, and an ageing one still counts
+        in part, so the two are worded apart.
+
+    """
+    if pillar.z is None:
+        return "no usable data"
+    found = _freshness(pillar)
+    newest: dict[str, date] = {}
+    for seen in pillar.inputs:
+        newest[seen.indicator] = max(
+            newest.get(seen.indicator, seen.period), seen.period
+        )
+    parts = [f"{name} missing" for name in sorted(expected - set(found))]
+    for name, factor in sorted(found.items()):
+        if factor >= 1.0:
+            continue
+        aged = "too old" if factor <= 0.0 else f"ageing, counts {factor:.0%}"
+        dated = f", newest {newest[name]}" if name in newest else ""
+        parts.append(f"{name} {aged}{dated}")
+    return "; ".join(parts) or "part of its inputs did not count"
 
 
 def bias_notes(*, consulted: bool) -> tuple[str, ...]:

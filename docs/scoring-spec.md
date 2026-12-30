@@ -1265,6 +1265,10 @@ the guard. `docs/decisions/0002-representing-not-known.md` rule 4 is the general
 form of the distinction, and `docs/risk-and-execution.md` section 5 carries the
 policy this row implements.
 
+The shortlist is stricter than the ladder. A pair below `min_agreement` keeps
+its tier in the table of 28 and is left off the shortlist, and the report names
+it with its figure. See `docs/decisions/0019-weak-agreement-stays-off-the-shortlist.md`.
+
 Demotions compound. A pair with weak agreement, thin coverage and a central bank
 meeting due can fall from `HIGH` to `NONE`.
 
