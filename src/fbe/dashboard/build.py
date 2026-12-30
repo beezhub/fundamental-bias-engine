@@ -81,7 +81,7 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -91,6 +91,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from fbe.bias import UNCHECKED_SUFFIX, UNKNOWN_SUFFIX, kind_of
 from fbe.calendar_guard import blackout_windows, is_high_impact
+from fbe.clock import SAST, to_sast
 from fbe.config import Config, DataConfig, ScoringConfig
 from fbe.report import build_context
 from fbe.types import PillarName
@@ -923,7 +924,7 @@ def _windows(events: Sequence[CalendarEvent], data: DataConfig) -> tuple[_Window
             _Window(
                 start=start,
                 end=end,
-                label=f"{named}: {start:%H:%M} to {end:%H:%M} {start:%Z}",
+                label=(f"{named}: {to_sast(start):%H:%M} to {to_sast(end):%H:%M %Z}"),
             )
         )
     return tuple(windows)
@@ -949,7 +950,7 @@ def _hour_marks(
     marks = []
     cursor = first
     while cursor < horizon:
-        marks.append((cursor, f"{cursor:%H:%M %Z}"))
+        marks.append((cursor, f"{to_sast(cursor):%H:%M %Z}"))
         cursor += timedelta(hours=_STRIP_MARK_HOURS)
     return tuple(marks)
 
@@ -1084,8 +1085,8 @@ def build_dashboard(
         # under the same file name, differing only in its generation time.
         standing = (
             f" {out_path.name} already holds a page generated at "
-            f"{datetime.fromtimestamp(out_path.stat().st_mtime, UTC):%Y-%m-%d %H:%M} "
-            "UTC, and that is what is still there."
+            f"{datetime.fromtimestamp(out_path.stat().st_mtime, SAST):%Y-%m-%d %H:%M} "
+            "SAST, and that is what is still there."
             if out_path.exists()
             else ""
         )

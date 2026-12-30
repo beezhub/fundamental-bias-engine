@@ -511,7 +511,7 @@ def test_inside_a_news_window_exits_three_and_names_when_it_reopens(
 
     assert code == EXIT_BLOCKED
     assert "CPI" in output
-    assert "11:15" in output
+    assert "13:15 SAST" in output
     assert "--force" in output
     assert "Lots" not in output
 

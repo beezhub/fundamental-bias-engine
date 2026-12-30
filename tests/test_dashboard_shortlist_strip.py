@@ -252,7 +252,7 @@ def test_the_strip_draws_the_windows_the_guard_merged(
         report.events[1].scheduled_for.replace(hour=14, minute=0),
     )
     assert len(drawn) == len(windows)
-    assert "12:00 to 14:00" in drawn[0]
+    assert "14:00 to 16:00 SAST" in drawn[0]
 
 
 # --- criterion 6: every time carries its zone -------------------------------
@@ -261,15 +261,15 @@ def test_the_strip_draws_the_windows_the_guard_merged(
 def test_every_hour_label_on_the_strip_names_its_zone(page: str) -> None:
     """Criterion 6. A bare 13:00 on a page read in Johannesburg is two hours out.
 
-    Every instant on this page is aware UTC. The label has to say so, because
-    the page is published and read away from the machine that made it, where
-    nothing else on screen fixes the zone.
+    Every instant on this page is held in UTC and printed in SAST. The
+    label has to say so, because the page is published and read away from
+    the machine that made it, where nothing else on screen fixes the zone.
     """
     labels = re.findall(r'<span class="hour"[^>]*>([^<]*)</span>', strip(page))
 
     assert len(labels) == 4
     for label in labels:
-        assert re.fullmatch(r"\d{2}:\d{2} UTC", label.strip()), label
+        assert re.fullmatch(r"\d{2}:\d{2} SAST", label.strip()), label
 
 
 def test_every_event_row_names_its_zone(report: BiasReport, page: str) -> None:
@@ -284,7 +284,7 @@ def test_every_event_row_names_its_zone(report: BiasReport, page: str) -> None:
 
     assert len(rows) == len(report.events)
     for printed in rows:
-        assert re.fullmatch(r"\w{3} \d{2}:\d{2} UTC", printed.strip()), printed
+        assert re.fullmatch(r"\w{3} \d{2}:\d{2} SAST", printed.strip()), printed
 
 
 # --- criterion 7: an empty strip is not a clear strip -----------------------

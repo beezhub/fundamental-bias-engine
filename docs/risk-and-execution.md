@@ -398,7 +398,7 @@ event never blocks a pair. It is named on every pair as `event:global`, and
 whether to stand aside for it is the owner's judgement. Item 10 stays a human
 judgement. The feed covers scheduled political events too thinly to enforce the
 plan's tenth category, so `calendar_guard.global_events` names the event, for
-example "GLOBAL BRICS Summit at 2026-09-13 08:15 UTC", and the report and the
+example "GLOBAL BRICS Summit at 2026-09-13 10:15 SAST", and the report and the
 dashboard show it rather than standing aside for it. Because it is true of every
 pair, the dashboard prints it once as a run condition with the event named
 (#227).

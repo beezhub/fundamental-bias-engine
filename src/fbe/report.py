@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING, Any, Union, get_args, get_origin, get_type_hin
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from fbe.bias import UNCHECKED_SUFFIX, UNKNOWN_SUFFIX, blocking
+from fbe.clock import to_sast
 from fbe.types import (
     BiasReport,
     Conviction,
@@ -275,6 +276,8 @@ def build_context(
             because the markers already say it and a second copy could
             disagree. The dashboard answers the same question from
             `fbe.dashboard.build._calendar_note`, which it already carried.
+        sast: `fbe.clock.to_sast`, the one callable here. Both templates print
+            every clock time through it, so neither can print one in UTC.
 
     Args:
         report: The run to render.
@@ -317,6 +320,7 @@ def build_context(
         "pairs": ranked_pairs(report.pairs),
         "unknown_prefix": "event" + UNKNOWN_SUFFIX,
         "calendar_unread": _calendar_unread(report.pairs),
+        "sast": to_sast,
     }
 
 

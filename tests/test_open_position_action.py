@@ -376,7 +376,7 @@ def test_the_reason_names_the_event_its_currency_and_its_time(
 ) -> None:
     """The journal records this string, and later has to explain an early exit.
 
-    "Closed on news" is not a record. "Closed on EUR CPI y/y at 09:00 UTC" is
+    "Closed on news" is not a record. "Closed on EUR CPI y/y at 11:00 SAST" is
     one a review can check against what the release actually did.
 
     Both branches, because they are two separate returns. Asserting the full
@@ -395,29 +395,28 @@ def test_the_reason_names_the_event_its_currency_and_its_time(
     assert reason is not None
     assert "EUR" in reason
     assert "CPI y/y" in reason
-    assert "09:00" in reason
-    assert "UTC" in reason
+    assert "11:00 SAST" in reason
 
 
-def test_the_reason_reports_the_release_time_in_utc() -> None:
-    """An event carried in another zone is reported in UTC, like everything here.
+def test_the_reason_reports_the_release_time_in_sast() -> None:
+    """An event carried in another zone is reported in SAST, the owner's own.
 
-    A reason reading "at 11:00" for a 09:00 UTC release would send the owner
+    A reason reading "at 05:00" for an 11:00 SAST release would send the owner
     to the wrong hour of their own calendar.
     """
-    berlin = datetime(2026, 9, 14, 11, 0, tzinfo=timezone(timedelta(hours=2)))
+    new_york = datetime(2026, 9, 14, 5, 0, tzinfo=timezone(timedelta(hours=-4)))
 
     _, reason = action_for_open_position(
         "EURUSD",
         WHEN,
-        calendar_of([event("EUR", scheduled_for=berlin)]),
+        calendar_of([event("EUR", scheduled_for=new_york)]),
         CONFIG,
         unrealised_r=BELOW,
     )
 
     assert reason is not None
-    assert "09:00" in reason
-    assert "11:00" not in reason
+    assert "11:00 SAST" in reason
+    assert "05:00" not in reason
 
 
 @pytest.mark.parametrize(
@@ -610,7 +609,7 @@ def test_the_reason_formatter_refuses_a_naive_event_of_its_own() -> None:
     `_describe` is reached only after a caller has validated every event, so
     this cannot be provoked through `action_for_open_position`. It is checked
     anyway: ``astimezone`` on a naive value assumes the machine's own zone, so
-    a naive 09:00 read on a SAST machine would print "07:00 UTC", which is
+    a naive 09:00 read on a SAST machine would print "09:00 SAST" for 11:00, which is
     plausible, wrong by two hours, and permanent once the journal holds it.
     Pulling the formatter out of `is_blacked_out` is what raised the number of
     callers that could reach it with an unchecked event.
@@ -742,10 +741,10 @@ def test_the_module_imports_nothing_that_could_place_an_order() -> None:
     asserted head-on, because nothing in this package can place an order at
     all, so such a test passes for the wrong reason and would keep passing
     the day one could. What can be asserted is the import surface: the guard
-    reaches `fbe.config`, `fbe.types` and `fbe.universe`, none of which can
-    act on an account, and nothing else.
+    reaches `fbe.clock`, `fbe.config`, `fbe.types` and `fbe.universe`, none of
+    which can act on an account, and nothing else.
 
-    It states the literal import surface, not what those three reach in turn.
+    It states the literal import surface, not what those four reach in turn.
     #228 wanted the guard to read `BLACKOUT_IMPACTS`, which lived in
     `fbe.datasources.calendar`; importing it from there would have passed this
     test as written while pulling the whole `fbe.datasources` package, thirteen
@@ -771,6 +770,7 @@ def test_the_module_imports_nothing_that_could_place_an_order() -> None:
             reached.update(alias.name for alias in node.names)
 
     assert {name for name in reached if name.startswith("fbe")} == {
+        "fbe.clock",
         "fbe.config",
         "fbe.types",
         "fbe.universe",

@@ -587,7 +587,7 @@ def test_the_run_stamp_carries_an_offset(
     loaded = load_report(tmp_path / "bias-2026-09-09.json")
 
     assert loaded.generated_at.utcoffset() is not None
-    assert "UTC" in (tmp_path / "bias-2026-09-09.md").read_text()
+    assert "SAST" in (tmp_path / "bias-2026-09-09.md").read_text()
 
 
 def test_the_warnings_say_which_pillars_could_not_score(

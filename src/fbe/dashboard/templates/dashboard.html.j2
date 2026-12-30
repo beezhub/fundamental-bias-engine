@@ -228,7 +228,7 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--text-secondary); }
     <div>
       <h1>G10 fundamental bias, {{ report.asof.strftime('%d %b %Y') }}</h1>
       <p class="meta">
-        Generated {{ report.generated_at.strftime('%Y-%m-%d %H:%M %Z') }}
+        Generated {{ sast(report.generated_at).strftime('%Y-%m-%d %H:%M %Z') }}
         &middot; config <span class="num">{{ report.config_digest }}</span>
         &middot; {{ report.shortlist | length }} shortlisted
       </p>
@@ -480,7 +480,7 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--text-secondary); }
       {% if idea.blackout_until %}
       <p class="meta">
         Stand aside until
-        {{ idea.blackout_until.strftime('%H:%M %Z on %d %b') }}.
+        {{ sast(idea.blackout_until).strftime('%H:%M %Z on %d %b') }}.
       </p>
       {% endif %}
       {#- A shortlisted idea is tradeable, so anything in blockers here is a
@@ -555,7 +555,7 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--text-secondary); }
       <tbody>
         {% for event in report.events %}
         <tr>
-          <td class="num">{{ event.scheduled_for.strftime('%a %H:%M %Z') }}</td>
+          <td class="num">{{ sast(event.scheduled_for).strftime('%a %H:%M %Z') }}</td>
           <td>{{ event.currency }}</td>
           <td>{{ event.title }}</td>
           <td>{{ event.impact }}</td>

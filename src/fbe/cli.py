@@ -109,6 +109,7 @@ from fbe.calendar_guard import (
     is_blacked_out,
     next_clear_time,
 )
+from fbe.clock import to_sast
 from fbe.dashboard.build import DASHBOARD_FORMAT, build_dashboard
 from fbe.datasources import ALL_SOURCES, CalendarSource
 from fbe.datasources.base import ProbeRequest, SourceError
@@ -2588,7 +2589,7 @@ def _refresh_calendar(config: Config) -> None:
         )
         return
     horizon = source.horizon()
-    through = f", through {horizon:%Y-%m-%d %H:%M} UTC" if horizon else ""
+    through = f", through {to_sast(horizon):%Y-%m-%d %H:%M %Z}" if horizon else ""
     typer.echo(f"Calendar: {len(events)} events cached{through}.")
 
 
@@ -3973,8 +3974,8 @@ def size(
             "window, and the plan says to stand aside around high-impact news."
         )
         typer.echo(
-            f"Re-run after {calendar.reopens:%H:%M} UTC, or pass --force if you "
-            "are deliberately trading the event."
+            f"Re-run after {to_sast(calendar.reopens):%H:%M %Z}, or pass --force if "
+            "you are deliberately trading the event."
             if calendar.reopens is not None
             else "When the window closes is not known from the cached calendar. "
             "Pass --force if you are deliberately trading the event."
@@ -4305,7 +4306,7 @@ def _ticket_limits(config: Config, proposed: PositionSize) -> _TicketLimits:
             count = sum(1 for record in records if record.closed_at is None)
             noun = "record" if count == 1 else "records"
             basis = (
-                f"journal {path}, written {written:%Y-%m-%d %H:%M} UTC",
+                f"journal {path}, written {to_sast(written):%Y-%m-%d %H:%M %Z}",
                 f"{count} open {noun} in the file, which is a count for the days "
                 "the statement covers and not a count of what is open now",
             )
@@ -4329,7 +4330,7 @@ def _ticket_calendar_line(ticket: _Ticket) -> str:
         return "clear: no high-impact window on either leg"
     if calendar.state == "blocked":
         reopens = (
-            f" It reopens at {calendar.reopens:%H:%M} UTC."
+            f" It reopens at {to_sast(calendar.reopens):%H:%M %Z}."
             if calendar.reopens is not None
             else ""
         )
@@ -4818,7 +4819,7 @@ def dashboard(
     typer.echo("Checked against the publishing constraints: no violations.")
     typer.echo(
         f"This is the run of {run.asof}, generated "
-        f"{run.generated_at:%Y-%m-%d %H:%M} UTC."
+        f"{to_sast(run.generated_at):%Y-%m-%d %H:%M %Z}."
     )
     if run.config_digest and run.config_digest != config.digest():
         # The page is coloured on today's bands and the convictions on it were
@@ -5337,7 +5338,7 @@ def journal_import(
         typer.echo(
             f"{position.pair} {_IMPORT_SIDES[position.direction]} {position.lots} "
             f"at {position.entry}, ticket {position.ticket}, opened "
-            f"{position.opened_at:%Y-%m-%d %H:%M} UTC"
+            f"{to_sast(position.opened_at):%Y-%m-%d %H:%M %Z}"
         )
         stop = _ask_stop(position)
         if stop is None:
@@ -5523,7 +5524,7 @@ def _entry_blackout(
         return BlackoutCheck.CLEAR, None
     reopened = next_clear_time(pair, coverage, config.data, after=moment)
     when = (
-        f"The window reopened at {reopened:%H:%M} UTC."
+        f"The window reopened at {to_sast(reopened):%H:%M %Z}."
         if reopened is not None
         else "When the window reopened is not known from the cached calendar."
     )

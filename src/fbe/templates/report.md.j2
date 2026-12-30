@@ -9,7 +9,7 @@
 | | |
 |---|---|
 | As of | {{ report.asof.strftime('%Y-%m-%d') }} |
-| Generated | {{ report.generated_at.strftime('%Y-%m-%d %H:%M %Z') }} |
+| Generated | {{ sast(report.generated_at).strftime('%Y-%m-%d %H:%M %Z') }} |
 | Config digest | `{{ report.config_digest }}` |
 | Universe | {{ currencies | length }} currencies, {{ pairs | length }} pairs |
 | Shortlist | {{ report.shortlist | length }} idea(s) |
@@ -129,7 +129,7 @@ once the chart gives an entry.
 {%- endif %}
 
 {% if idea.blackout_until -%}
-Stand aside until {{ idea.blackout_until.strftime('%Y-%m-%d %H:%M %Z') }}: a
+Stand aside until {{ sast(idea.blackout_until).strftime('%Y-%m-%d %H:%M %Z') }}: a
 high-impact release touches one of the legs before then.
 {%- endif %}
 {% if idea.bias.blockers -%}
@@ -175,7 +175,7 @@ No qualifying events for the {{ report.pairs | length - calendar_unread }} pairs
 | When | CCY | Event | Impact | Forecast | Previous |
 |---|---|---|---|---:|---:|
 {% for event in report.events | sort(attribute='scheduled_for') -%}
-| {{ event.scheduled_for.strftime('%a %d %b %H:%M %Z') }} | {{ event.currency }} | {{ event.title }} | {{ event.impact }} | {{ event.forecast or '-' }} | {{ event.previous or '-' }} |
+| {{ sast(event.scheduled_for).strftime('%a %d %b %H:%M %Z') }} | {{ event.currency }} | {{ event.title }} | {{ event.impact }} | {{ event.forecast or '-' }} | {{ event.previous or '-' }} |
 {% endfor %}
 
 The plan says to stand aside around high-impact news. Each event above expands

@@ -59,6 +59,7 @@ the repository root so the row can be checked against the file it names, which
 | `src/fbe/types.py` | Implemented. The shared vocabulary. |
 | `src/fbe/universe.py` | Implemented. G10, metadata, the 28 pairs. |
 | `src/fbe/config.py` | Implemented. Defaults, file and environment. |
+| `src/fbe/clock.py` | Implemented. SAST, the zone every printed time is in. |
 | `src/fbe/scoring.py`, `src/fbe/bias.py` | Implemented. Composite and pair rows. |
 | `src/fbe/pipeline.py` | Implemented. The one run every front end builds its report from. |
 | `src/fbe/datasources/*` | Implemented. Every source, Eurostat's among them, the registry, the cache. |

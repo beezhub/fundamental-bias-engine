@@ -668,23 +668,23 @@ def test_a_non_qualifying_event_on_the_right_leg_does_not_block() -> None:
     assert is_blacked_out("EURUSD", WHEN, coverage, CONFIG) == (False, None)
 
 
-def test_the_reason_reports_the_release_time_in_utc() -> None:
-    """The event is scheduled at 11:00 in a +02:00 zone, which is 09:00 UTC.
+def test_the_reason_reports_the_release_time_in_sast() -> None:
+    """The event is scheduled at 05:00 in a -04:00 zone, which is 11:00 SAST.
 
-    A reason that printed the local hour and labelled it UTC is the same class
-    of error as a naive comparison: the string looks right and is two hours
+    A reason that printed the feed's hour and labelled it SAST is the same class
+    of error as a naive comparison: the string looks right and is six hours
     wrong, and the trader checking it against their platform finds nothing at
     that time.
     """
-    local = datetime(2026, 9, 14, 11, 0, tzinfo=timezone(timedelta(hours=2)))
+    local = datetime(2026, 9, 14, 5, 0, tzinfo=timezone(timedelta(hours=-4)))
     coverage = covering(event("EUR", local, title="CPI y/y"))
 
     blocked, reason = is_blacked_out("EURUSD", WHEN, coverage, CONFIG)
 
     assert blocked is True
     assert reason is not None
-    assert "09:00 UTC" in reason
-    assert "11:00" not in reason
+    assert "11:00 SAST" in reason
+    assert "05:00" not in reason
 
 
 def test_the_reason_names_the_event_its_currency_and_its_time() -> None:
@@ -699,9 +699,9 @@ def test_the_reason_names_the_event_its_currency_and_its_time() -> None:
 
     _, reason = is_blacked_out("EURUSD", WHEN, coverage, CONFIG)
 
-    assert reason == "EUR CPI y/y at 2026-09-14 09:00 UTC"
+    assert reason == "EUR CPI y/y at 2026-09-14 11:00 SAST"
     # Asserted whole rather than by substring, because a format dropping the
-    # calendar date passed the substring version: "09:00" and "UTC" were both
+    # calendar date passed the substring version: "11:00" and "SAST" were both
     # still there. The date is what makes the string unambiguous in a report
     # that outlives the terminal, since the guard is asked about an instant
     # while the run carries a date and a release can fall outside it.

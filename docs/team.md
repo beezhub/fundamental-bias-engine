@@ -17,7 +17,7 @@ account", or let the coordinator route the work.
 | `data-engineer` | Data Engineer | `src/fbe/datasources/`, `docs/data-sources.md` | Series IDs, coverage gaps, release lags, caching, a number that looks wrong |
 | `risk-manager` | Risk Manager | `src/fbe/risk.py`, `RiskConfig` | Position sizing, ZAR pip value, exposure limits, anything that could breach the 1-2% rule |
 | `execution-desk` | Execution Desk | `src/fbe/calendar_guard.py` | News blackouts, broker constraints, spread cost, whether a pair is tradeable right now |
-| `interface-dev` | Interface Developer | `src/fbe/cli.py`, `report.py`, `dashboard/` | Commands, the dated report, the run-to-run diff, the phone dashboard |
+| `interface-dev` | Interface Developer | `src/fbe/cli.py`, `report.py`, `clock.py`, `dashboard/` | Commands, the dated report, the run-to-run diff, the phone dashboard |
 | `performance-analyst` | Performance Analyst | `src/fbe/journal.py` | Hit rate and expectancy by conviction, discipline flags, the review routine |
 | `code-reviewer` | Code Reviewer | Nothing. Read-only. | Reviewing a diff before it is committed |
 | `architect` | Architect | `docs/decisions/` | Cross-cutting design, arbitrating a disagreement, anything touching `types.py` |

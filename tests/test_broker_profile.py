@@ -28,6 +28,7 @@ import pytest
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 import fbe
+from fbe.clock import to_sast
 from fbe.config import (
     DEFAULT_TYPICAL_SPREAD_PIPS,
     BrokerConfig,
@@ -252,6 +253,7 @@ def test_the_markdown_report_shows_the_marker_on_a_sized_ticket() -> None:
 def _dashboard_context() -> dict[str, object]:
     report = _report()
     return {
+        "sast": to_sast,
         "report": SimpleNamespace(
             asof=report.asof,
             generated_at=report.generated_at,

@@ -35,6 +35,7 @@ from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from math import isfinite
 
+from fbe.clock import to_sast
 from fbe.config import BLACKOUT_IMPACTS, DataConfig
 from fbe.types import CalendarEvent
 from fbe.universe import G10, GLOBAL, split_pair
@@ -303,8 +304,8 @@ def _describe(event: CalendarEvent) -> str:
         event: The release being reported.
 
     Returns:
-        ``"<CCY> <title> at <YYYY-MM-DD HH:MM> UTC"``, converted to UTC
-        whatever zone the feed carried. That string reaches
+        ``"<CCY> <title> at <YYYY-MM-DD HH:MM> SAST"``, converted to the
+        owner's zone whatever zone the feed carried. That string reaches
         `fbe.types.PairBias.blockers`, the report and the journal, where it
         later explains why an obvious setup was skipped or a working position
         was closed early.
@@ -314,10 +315,11 @@ def _describe(event: CalendarEvent) -> str:
             every event's shape before they reach here, so this never fires
             today. It is checked anyway because ``astimezone`` on a naive value
             assumes the *system* zone: a naive 09:00 read on the owner's
-            machine would print as "07:00 UTC", which is plausible, wrong by
-            two hours, and permanent once it is in the journal. Extracting this
-            raised the number of sites that can reach it, and a precondition
-            that lives only in a caller is one a third caller will not read.
+            machine would print as "09:00 SAST" for an 11:00 SAST release,
+            which is plausible, wrong by two hours, and permanent once it is
+            in the journal. Extracting this raised the number of sites that
+            can reach it, and a precondition that lives only in a caller is one
+            a third caller will not read.
 
     One function rather than one format string per caller. `is_blacked_out`
     and `action_for_open_position` write the same sentence into the same two
@@ -326,8 +328,8 @@ def _describe(event: CalendarEvent) -> str:
 
     """
     _require_aware(event.scheduled_for, f"{event.currency} {event.title}")
-    moment = event.scheduled_for.astimezone(UTC)
-    return f"{event.currency} {event.title} at {moment:%Y-%m-%d %H:%M} UTC"
+    moment = to_sast(event.scheduled_for)
+    return f"{event.currency} {event.title} at {moment:%Y-%m-%d %H:%M %Z}"
 
 
 def _checked_legs(pair: str) -> tuple[str, str]:
@@ -699,7 +701,7 @@ def is_blacked_out(
     plan actually trades.
 
     The returned reason should name the event, its currency and its scheduled
-    time, so the shortlist can show "EURUSD blocked: EUR CPI at 09:00 UTC"
+    time, so the shortlist can show "EURUSD blocked: EUR CPI at 11:00 SAST"
     rather than a bare flag. That string ends up in ``PairBias.blockers`` and in
     the journal, where it later explains why an obvious setup was skipped.
 
@@ -973,8 +975,8 @@ class DailyCalendar:
 
         Returns:
             One note per qualifying release whose window touches the day, in
-            calendar order, as ``"<CCY> <title> at <date> <time> UTC, no
-            entries HH:MM to HH:MM UTC"``. Empty when the calendar cannot
+            calendar order, as ``"<CCY> <title> at <date> <time> SAST, no
+            entries HH:MM to HH:MM SAST"``. Empty when the calendar cannot
             answer: `guard` reports that, and listing nothing is then not a
             claim that the day is quiet.
 
@@ -982,7 +984,8 @@ class DailyCalendar:
         if self._gap(on) is not None:
             return ()
         return tuple(
-            f"{_describe(event)}, no entries {opens:%H:%M} to {closes:%H:%M} UTC"
+            f"{_describe(event)}, no entries {to_sast(opens):%H:%M} to "
+            f"{to_sast(closes):%H:%M %Z}"
             for event, opens, closes in self._touching(currency, on)
         )
 
